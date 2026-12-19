@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.7);
+}
+
+/* Smart PDF Reading Filters (Beyond Foxit & Adobe) */
+.pdf-filter-normal {
+  filter: none;
+}
+
+.pdf-filter-dark {
+  filter: invert(0.92) hue-rotate(180deg) contrast(1.05);
+}
+
+.pdf-filter-sepia {
+  filter: sepia(0.38) brightness(0.97) contrast(0.96);
+}
+
+.pdf-filter-eink {
+  filter: grayscale(1) contrast(1.35) brightness(0.98);
+}
+
+.pdf-filter-blueprint {
+  filter: invert(0.9) sepia(1) hue-rotate(185deg) saturate(3.2) contrast(1.1);
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.6);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(99, 102, 241, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+  }
+}
+
+.highlight-flash {
+  animation: pulse-ring 1.4s ease-out 2;
+}
