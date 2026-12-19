@@ -43,6 +43,17 @@ export type ToolId =
 
 export type ReadingFilter = 'normal' | 'dark' | 'sepia' | 'eink' | 'blueprint';
 
+export type UiTheme = 'daylight' | 'sand' | 'twilight';
+
+export interface RecentDocEntry {
+  id: string;
+  name: string;
+  pageCount: number;
+  byteLength: number;
+  lastOpenedAt: string;
+  pdfBytes: Uint8Array;
+}
+
 export type LeftPanelId = 'thumbnails' | 'bookmarks' | 'comments' | 'layers' | 'attachments' | 'none';
 
 export type RightPanelId =

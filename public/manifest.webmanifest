@@ -8,8 +8,8 @@
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
+  "background_color": "#ecf2fa",
+  "theme_color": "#f4f7fd",
   "categories": ["productivity", "business", "utilities"],
   "icons": [
     {

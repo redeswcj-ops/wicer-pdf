@@ -550,9 +550,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   return (
     <div className="relative flex flex-col items-center mb-6">
       {/* Page Badge + Active Multi-Point Measurement Banner */}
-      <div className="flex items-center justify-between w-full max-w-full mb-1.5 px-1 text-[11px] text-slate-400">
+      <div className="flex items-center justify-between w-full max-w-full mb-1.5 px-1 text-[11px] text-app-muted">
         <span>
-          Página <strong className="text-slate-200">{pageIndex + 1}</strong> de {totalPages}
+          Página <strong className="text-app-text">{pageIndex + 1}</strong> de {totalPages}
         </span>
         {polyPts.length > 0 && (
           <div className="flex items-center gap-2 bg-indigo-600 text-white px-2.5 py-0.5 rounded-full text-xs shadow">
@@ -577,7 +577,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         style={{ width: dims.width, height: dims.height }}
-        className={`relative bg-white shadow-2xl shadow-black/60 rounded-sm overflow-hidden ring-1 ring-slate-700/60 ${
+        className={`relative bg-white shadow-xl shadow-slate-500/20 rounded-sm overflow-hidden ring-1 ring-black/10 ${
           activeTool === 'hand'
             ? 'cursor-grab'
             : activeTool === 'edit-native-text'

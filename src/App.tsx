@@ -25,11 +25,13 @@ import {
   PdfMetadataInfo,
   PdfOverlayObject,
   ReadingFilter,
+  RecentDocEntry,
   RibbonTabId,
   RightPanelId,
   ScaleCalibration,
   StampPreset,
   ToolId,
+  UiTheme,
   WatermarkConfig,
 } from './types/pdf';
 import { generateDemoCorporatePdf, generateTemplatePdf } from './services/demoPdfGenerator';
@@ -66,7 +68,10 @@ import {
 } from './services/conversionAndOcr';
 import {
   clearWorkspaceIndexedDb,
+  loadRecentDocuments,
   loadWorkspaceFromIndexedDb,
+  removeRecentDocumentEntry,
+  saveRecentDocumentEntry,
   saveWorkspaceToIndexedDb,
 } from './services/storageVault';
 import {
@@ -94,6 +99,7 @@ import { RightPanels } from './components/RightPanels';
 import { ActiveModalType, StudioModals } from './components/StudioModals';
 import { ReflowReaderView } from './components/ReflowReaderView';
 import { PasswordEncryptModal } from './components/PasswordEncryptModal';
+import { HomeWelcomeHub } from './components/HomeWelcomeHub';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -140,9 +146,16 @@ const DEFAULT_SCALE_1_100: ScaleCalibration = {
 };
 
 export const App: React.FC = () => {
+  const [isInitializing, setIsInitializing] = useState(true);
   const [tabs, setTabs] = useState<DocumentTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>('');
+  const [activeTabId, setActiveTabId] = useState<string>('home'); // 'home' shows HomeWelcomeHub!
+  const [recentDocs, setRecentDocs] = useState<RecentDocEntry[]>([]);
   const [pdfProxies, setPdfProxies] = useState<Record<string, pdfjsLib.PDFDocumentProxy>>({});
+
+  const [uiTheme, setUiTheme] = useState<UiTheme>(() => {
+    const stored = localStorage.getItem('wicer_ui_theme') as UiTheme | null;
+    return stored && ['daylight', 'sand', 'twilight'].includes(stored) ? stored : 'daylight';
+  });
 
   const [ribbonTab, setRibbonTab] = useState<RibbonTabId>('home');
   const [activeTool, setActiveTool] = useState<ToolId>('select');
@@ -181,6 +194,11 @@ export const App: React.FC = () => {
   const collabSessionRef = useRef<P2PCollabSession | null>(null);
   const lastCursorSentRef = useRef<number>(0);
   const activeTabRef = useRef<DocumentTab | null>(null);
+  const pendingWorkflowRef = useRef<{
+    ribbon: RibbonTabId;
+    tool?: ToolId;
+    modal?: 'ocr' | 'signature' | 'compare';
+  } | null>(null);
 
   const openPdfInputRef = useRef<HTMLInputElement | null>(null);
   const mergePdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -195,6 +213,19 @@ export const App: React.FC = () => {
     scrollL: 0,
     scrollT: 0,
   });
+
+  // Apply UI Theme to <html> and meta theme-color
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', uiTheme);
+    localStorage.setItem('wicer_ui_theme', uiTheme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        uiTheme === 'twilight' ? '#182032' : uiTheme === 'sand' ? '#f7f3eb' : '#f4f7fd'
+      );
+    }
+  }, [uiTheme]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -229,7 +260,6 @@ export const App: React.FC = () => {
     async (name: string, rawBytes: Uint8Array): Promise<DocumentTab> => {
       let bytes = rawBytes;
 
-      // 1. Check if this is a WICER PDF AES-256 encrypted binary vault
       if (isWicerAes256Vault(bytes)) {
         const pwd = window.prompt(`"${name}" está cifrado con AES-256-GCM. Introduce la contraseña de apertura:`);
         if (!pwd) throw new Error('Apertura cancelada.');
@@ -237,7 +267,6 @@ export const App: React.FC = () => {
         name = name.replace(/\.aes256$/i, '');
       }
 
-      // 2. Load PDF.js proxy (prompting for password if standard PDF /Encrypt dictionary is active)
       let proxy: pdfjsLib.PDFDocumentProxy;
       try {
         proxy = await loadPdfProxy(bytes);
@@ -305,6 +334,33 @@ export const App: React.FC = () => {
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
         setSelectedObjectId(null);
+
+        // Save in recent documents history
+        const recEntry: RecentDocEntry = {
+          id: newTab.id,
+          name: newTab.name,
+          pageCount: newTab.pageCount,
+          byteLength: bytes.byteLength,
+          lastOpenedAt: new Date().toLocaleDateString('es-ES', {
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          pdfBytes: bytes,
+        };
+        await saveRecentDocumentEntry(recEntry);
+        setRecentDocs(await loadRecentDocuments());
+
+        // Apply pending quick workflow if triggered from Home Page
+        if (pendingWorkflowRef.current) {
+          const wf = pendingWorkflowRef.current;
+          pendingWorkflowRef.current = null;
+          setRibbonTab(wf.ribbon);
+          if (wf.tool) setActiveTool(wf.tool);
+          if (wf.modal) setActiveModal(wf.modal);
+        }
+
         showToast(`Abierto: ${newTab.name} (${newTab.pageCount} págs.)`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'No se pudo abrir el archivo.');
@@ -313,58 +369,64 @@ export const App: React.FC = () => {
     [buildDocumentTabFromBytes, showToast]
   );
 
-  // Boot: Hydrate from IndexedDB Vault if present; otherwise load 4-page Demo PDF
+  // Boot: Load recent documents & previous open tabs if any; default to Home Page when empty!
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const saved = await loadWorkspaceFromIndexedDb();
+      const [saved, recents] = await Promise.all([
+        loadWorkspaceFromIndexedDb(),
+        loadRecentDocuments(),
+      ]);
+      if (mounted) setRecentDocs(recents);
+
       if (mounted && saved && saved.tabs.length > 0) {
         const proxyMap: Record<string, pdfjsLib.PDFDocumentProxy> = {};
         for (const t of saved.tabs) {
           try {
             proxyMap[t.id] = await loadPdfProxy(t.pdfBytes);
           } catch {
-            // Skip corrupted entry
+            // Skip invalid tab
           }
         }
-        if (mounted && Object.keys(proxyMap).length > 0) {
-          const validTabs = saved.tabs.filter((t) => Boolean(proxyMap[t.id]));
+        const validTabs = saved.tabs.filter((t) => Boolean(proxyMap[t.id]));
+        if (mounted && validTabs.length > 0) {
           setPdfProxies(proxyMap);
           setTabs(validTabs);
-          setActiveTabId(saved.activeTabId || validTabs[0].id);
+          setActiveTabId(
+            saved.activeTabId === 'home'
+              ? 'home'
+              : validTabs.some((t) => t.id === saved.activeTabId)
+                ? saved.activeTabId
+                : validTabs[0].id
+          );
           setVaultSavedAt(saved.lastSavedAt);
-          return;
         }
       }
-
-      const demoBytes = await generateDemoCorporatePdf('v1');
-      if (!mounted) return;
-      const demoTab = await buildDocumentTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', demoBytes);
-      if (!mounted) return;
-      setTabs([demoTab]);
-      setActiveTabId(demoTab.id);
+      if (mounted) setIsInitializing(false);
     })();
     return () => {
       mounted = false;
     };
-  }, [buildDocumentTabFromBytes]);
+  }, []);
 
-  // Debounced Auto-Save to IndexedDB Vault
+  // Debounced Auto-Save to IndexedDB Vault (including empty/Home state!)
   useEffect(() => {
-    if (tabs.length === 0 || !activeTabId) return;
+    if (isInitializing) return;
     const timer = window.setTimeout(() => {
       saveWorkspaceToIndexedDb(tabs, activeTabId)
         .then((info) => setVaultSavedAt(info.lastSavedAt))
         .catch(() => {
           // Ignore quota issues silently
         });
-    }, 1300);
+    }, 1100);
     return () => window.clearTimeout(timer);
-  }, [tabs, activeTabId]);
+  }, [tabs, activeTabId, isInitializing]);
+
+  const isHomeActive = activeTabId === 'home' || tabs.length === 0;
 
   const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeTabId) || tabs[0] || null,
-    [tabs, activeTabId]
+    () => (isHomeActive ? null : tabs.find((t) => t.id === activeTabId) || tabs[0] || null),
+    [tabs, activeTabId, isHomeActive]
   );
 
   useEffect(() => {
@@ -420,19 +482,16 @@ export const App: React.FC = () => {
   // P2P WEBRTC + BROADCASTCHANNEL COLLABORATION HANDLERS
   // =========================================================================
 
-  const jumpToPage = useCallback(
-    (pageIndex: number) => {
-      const cur = activeTabRef.current;
-      if (!cur) return;
-      const clamped = Math.max(0, Math.min(cur.pageCount - 1, pageIndex));
-      setTabs((prev) => prev.map((t) => (t.id === cur.id ? { ...t, currentPage: clamped } : t)));
-      const el = pageRefs.current[clamped];
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    },
-    []
-  );
+  const jumpToPage = useCallback((pageIndex: number) => {
+    const cur = activeTabRef.current;
+    if (!cur) return;
+    const clamped = Math.max(0, Math.min(cur.pageCount - 1, pageIndex));
+    setTabs((prev) => prev.map((t) => (t.id === cur.id ? { ...t, currentPage: clamped } : t)));
+    const el = pageRefs.current[clamped];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
 
   const handleIncomingP2PMessage = useCallback(
     async (msg: P2PWireMessage) => {
@@ -521,9 +580,7 @@ export const App: React.FC = () => {
       }
 
       if (msg.type === 'objects-update' && curTab) {
-        setTabs((prev) =>
-          prev.map((t) => (t.id === curTab.id ? { ...t, objects: msg.objects } : t))
-        );
+        setTabs((prev) => prev.map((t) => (t.id === curTab.id ? { ...t, objects: msg.objects } : t)));
         return;
       }
 
@@ -723,20 +780,26 @@ export const App: React.FC = () => {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
-        e.preventDefault();
         const cur = activeTabRef.current;
-        if (cur) setTabZoom(cur.zoom + 0.15);
+        if (cur) {
+          e.preventDefault();
+          setTabZoom(cur.zoom + 0.15);
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === '-' || e.key === '_')) {
-        e.preventDefault();
         const cur = activeTabRef.current;
-        if (cur) setTabZoom(cur.zoom - 0.15);
+        if (cur) {
+          e.preventDefault();
+          setTabZoom(cur.zoom - 0.15);
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key === '0') {
-        e.preventDefault();
-        setTabZoom(1.0);
+        if (activeTabRef.current) {
+          e.preventDefault();
+          setTabZoom(1.0);
+        }
         return;
       }
       if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -765,7 +828,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, selectedObjectId, updateActiveTab]);
+  }, [handleUndo, handleRedo, selectedObjectId, setTabZoom, updateActiveTab]);
 
   const handleExportPdf = async (opts?: {
     flattenForms?: boolean;
@@ -983,10 +1046,46 @@ export const App: React.FC = () => {
   const commands = useMemo(
     () => [
       {
+        id: 'go-home',
+        label: 'Ir a la Página de Inicio de WICER PDF',
+        category: 'Navegación',
+        run: () => setActiveTabId('home'),
+      },
+      {
+        id: 'theme-daylight',
+        label: 'Cambiar Ambiente Visual a Claro Zafiro',
+        category: 'Tema Visual',
+        run: () => setUiTheme('daylight'),
+      },
+      {
+        id: 'theme-sand',
+        label: 'Cambiar Ambiente Visual a Crema Cálido',
+        category: 'Tema Visual',
+        run: () => setUiTheme('sand'),
+      },
+      {
+        id: 'theme-twilight',
+        label: 'Cambiar Ambiente Visual a Oscuro Nórdico Suave',
+        category: 'Tema Visual',
+        run: () => setUiTheme('twilight'),
+      },
+      {
+        id: 'open-demo',
+        label: 'Abrir Dossier Corporativo Demo de 4 Páginas',
+        category: 'Inicio',
+        run: async () => {
+          const bytes = await generateDemoCorporatePdf('v1');
+          await openNewTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', bytes);
+        },
+      },
+      {
         id: 'encrypt-aes',
         label: 'Cifrar con Contraseña PDF / Cápsula AES-256-GCM',
         category: 'Seguridad AES-256',
-        run: () => setEncryptModalOpen(true),
+        run: () => {
+          if (activeTab) setEncryptModalOpen(true);
+          else showToast('Abre un documento primero para cifrarlo.');
+        },
       },
       {
         id: 'p2p-collab',
@@ -1013,70 +1112,24 @@ export const App: React.FC = () => {
         id: 'esign',
         label: 'Abrir Estudio de Firma Electrónica (eSign)',
         category: 'Proteger',
-        run: () => setActiveModal('signature'),
+        run: () => {
+          if (activeTab) setActiveModal('signature');
+        },
       },
       {
         id: 'ocr',
         label: 'Ejecutar OCR Local Multilingüe (Tesseract WASM)',
         category: 'Convertir',
-        run: () => setActiveModal('ocr'),
+        run: () => {
+          if (activeTab) setActiveModal('ocr');
+        },
       },
       {
         id: 'diff',
         label: 'Comparar Dos Versiones de PDF (Diff Visual & Semántico)',
         category: 'Medir / AEC',
-        run: () => setActiveModal('compare'),
-      },
-      {
-        id: 'tables',
-        label: 'Abrir Extractor de Tablas en Vivo + Gráficos + Excel',
-        category: 'IA & Datos',
-        run: () => setRightPanel('tables'),
-      },
-      {
-        id: 'mindmap',
-        label: 'Generar Mapa Mental Interactivo del Documento',
-        category: 'IA & Datos',
-        run: () => setRightPanel('mindmap'),
-      },
-      {
-        id: 'rsvp',
-        label: 'Lector Rápido Cognitivo RSVP (500 PPM)',
-        category: 'Lectura',
-        run: () => setActiveModal('rsvp'),
-      },
-      {
-        id: 'bionic',
-        label: 'Activar Modo Lectura Líquida Biónica (Reflow)',
-        category: 'Lectura',
-        run: () => updateActiveTab((t) => ({ ...t, viewMode: 'reflow', bionicReading: true })),
-      },
-      {
-        id: 'bates',
-        label: 'Configurar Marca de Agua, Encabezados y Numeración Bates',
-        category: 'Organizar',
-        run: () => setActiveModal('watermark-bates'),
-      },
-      {
-        id: 'word',
-        label: 'Exportar PDF a Microsoft Word (.docx)',
-        category: 'Convertir',
-        run: async () => {
-          if (!activeTab) return;
-          const blob = await exportTabToWordDocx(activeTab);
-          triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}.docx`);
-          showToast('Exportado a Word (.docx)');
-        },
-      },
-      {
-        id: 'excel',
-        label: 'Exportar Tablas del PDF a Microsoft Excel (.xlsx)',
-        category: 'Convertir',
         run: () => {
-          if (!activeTab) return;
-          const blob = exportTablesToExcelXlsx(activeTab);
-          triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}.xlsx`);
-          showToast('Exportado a Excel (.xlsx)');
+          if (activeTab) setActiveModal('compare');
         },
       },
       {
@@ -1085,6 +1138,7 @@ export const App: React.FC = () => {
         category: 'PWA & Bóveda',
         run: async () => {
           await clearWorkspaceIndexedDb();
+          setRecentDocs([]);
           setVaultSavedAt(null);
           showToast('Bóveda local IndexedDB limpiada.');
         },
@@ -1094,26 +1148,27 @@ export const App: React.FC = () => {
     [activeTab]
   );
 
-  if (!activeTab) {
+  if (isInitializing) {
     return (
-      <div className="h-screen w-screen bg-slate-950 flex flex-col items-center justify-center gap-3 text-slate-200">
-        <Sparkles className="w-8 h-8 text-indigo-400 animate-spin" />
-        <div className="text-sm font-semibold">Inicializando Motor Local WICER PDF...</div>
+      <div className="h-screen w-screen bg-app-canvas flex flex-col items-center justify-center gap-3 text-app-text">
+        <Sparkles className="w-8 h-8 text-indigo-600 animate-spin" />
+        <div className="text-sm font-semibold">Inicializando WICER PDF...</div>
       </div>
     );
   }
 
-  const selectedObject = activeTab.objects.find((o) => o.id === selectedObjectId) || null;
+  const selectedObject = activeTab ? activeTab.objects.find((o) => o.id === selectedObjectId) || null : null;
   const activePeersArray = Object.values(remotePeers);
 
-  const pagesToRender =
-    activeTab.viewMode === 'single'
+  const pagesToRender = activeTab
+    ? activeTab.viewMode === 'single'
       ? [activeTab.currentPage]
       : activeTab.viewMode === 'two-page'
         ? [activeTab.currentPage, Math.min(activeTab.pageCount - 1, activeTab.currentPage + 1)].filter(
             (v, i, arr) => arr.indexOf(v) === i
           )
-        : Array.from({ length: activeTab.pageCount }).map((_, i) => i);
+        : Array.from({ length: activeTab.pageCount }).map((_, i) => i)
+    : [];
 
   return (
     <div
@@ -1142,7 +1197,7 @@ export const App: React.FC = () => {
           await openNewTabFromBytes('Imagenes_Convertidas.pdf', pdfBytes);
         }
       }}
-      className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden relative"
+      className="h-screen w-screen flex flex-col bg-app-canvas text-app-text overflow-hidden relative"
     >
       {/* Hidden File Inputs */}
       <input
@@ -1168,7 +1223,7 @@ export const App: React.FC = () => {
         className="hidden"
         onChange={async (e) => {
           const f = e.target.files?.[0];
-          if (!f) return;
+          if (!f || !activeTab) return;
           const extra = new Uint8Array(await f.arrayBuffer());
           const merged = await mergePdfs(activeTab.pdfBytes, extra, activeTab.currentPage + 1);
           await replaceActivePdfBinary(merged, `PDF fusionado con ${f.name}`);
@@ -1226,13 +1281,13 @@ export const App: React.FC = () => {
 
       {/* Drag & Drop Overlay */}
       {isDraggingFile && (
-        <div className="fixed inset-0 z-50 bg-indigo-950/80 backdrop-blur-xs border-4 border-dashed border-indigo-400 flex items-center justify-center pointer-events-none">
-          <div className="text-center space-y-2">
-            <Sparkles className="w-10 h-10 text-indigo-300 mx-auto" />
-            <div className="text-lg font-bold text-white">
+        <div className="fixed inset-0 z-50 bg-indigo-900/65 backdrop-blur-xs border-4 border-dashed border-indigo-400 flex items-center justify-center pointer-events-none">
+          <div className="text-center space-y-2 bg-app-panel px-8 py-6 rounded-3xl shadow-2xl border border-app-border">
+            <Sparkles className="w-10 h-10 text-indigo-600 mx-auto" />
+            <div className="text-lg font-bold text-app-text">
               Suelta tus archivos PDF, Bóvedas .AES256 o Imágenes aquí
             </div>
-            <div className="text-xs text-indigo-200">
+            <div className="text-xs text-app-sec">
               Procesamiento y descifrado 100% local en WebAssembly / WebCrypto
             </div>
           </div>
@@ -1259,15 +1314,22 @@ export const App: React.FC = () => {
       <RibbonToolbar
         tabs={tabs}
         activeTab={activeTab}
+        isHomeActive={isHomeActive}
+        onSelectHome={() => {
+          setActiveTabId('home');
+          setSelectedObjectId(null);
+        }}
         onSelectDocTab={(id) => {
           setActiveTabId(id);
           setSelectedObjectId(null);
         }}
         onCloseDocTab={(id) => {
           const remaining = tabs.filter((t) => t.id !== id);
-          if (remaining.length === 0) return;
           setTabs(remaining);
-          if (activeTab.id === id) setActiveTabId(remaining[0].id);
+          if (activeTabId === id) {
+            setActiveTabId(remaining.length > 0 ? remaining[remaining.length - 1].id : 'home');
+          }
+          setSelectedObjectId(null);
         }}
         onOpenFilePicker={() => openPdfInputRef.current?.click()}
         onMergeFilePicker={() => mergePdfInputRef.current?.click()}
@@ -1297,26 +1359,31 @@ export const App: React.FC = () => {
         onFilterChange={(f: ReadingFilter) => updateActiveTab((t) => ({ ...t, readingFilter: f }))}
         onToggleBionic={() => updateActiveTab((t) => ({ ...t, bionicReading: !t.bionicReading }))}
         onRotateCurrentPage={async (deg) => {
+          if (!activeTab) return;
           const next = await rotatePdfPages(activeTab.pdfBytes, [activeTab.currentPage], deg);
           await replaceActivePdfBinary(next, `Rotar página ${activeTab.currentPage + 1}`);
         }}
         onInsertBlankPage={async () => {
+          if (!activeTab) return;
           const next = await insertBlankPdfPage(activeTab.pdfBytes, activeTab.currentPage + 1);
           await replaceActivePdfBinary(next, 'Insertar página en blanco');
         }}
         onExtractCurrentPage={async () => {
+          if (!activeTab) return;
           const extracted = await extractPdfPages(activeTab.pdfBytes, [activeTab.currentPage]);
           await openNewTabFromBytes(`Extraida_Pag_${activeTab.currentPage + 1}.pdf`, extracted);
         }}
         onDeleteCurrentPage={async () => {
+          if (!activeTab) return;
           if (activeTab.pageCount <= 1) {
-            showToast('El documento debe tener al menos 1 página.');
+            showToast('El documento debe tener al menos 1 página (o cierra la pestaña con X).');
             return;
           }
           const next = await deletePdfPages(activeTab.pdfBytes, [activeTab.currentPage]);
           await replaceActivePdfBinary(next, `Eliminar página ${activeTab.currentPage + 1}`);
         }}
         onAutoDetectForms={() => {
+          if (!activeTab) return;
           const detected = autoDetectFlatFormFields(activeTab.nativeTextBlocks);
           if (detected.length === 0) {
             showToast('No se detectaron etiquetas de formulario plano.');
@@ -1334,17 +1401,20 @@ export const App: React.FC = () => {
         onOpenModal={(m) => setActiveModal(m)}
         onExportPdf={handleExportPdf}
         onExportWord={async () => {
+          if (!activeTab) return;
           showToast('Generando documento Microsoft Word (.docx)...');
           const blob = await exportTabToWordDocx(activeTab);
           triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}.docx`);
           showToast('Exportado con éxito a Word (.docx)');
         }}
         onExportExcel={() => {
+          if (!activeTab) return;
           const blob = exportTablesToExcelXlsx(activeTab);
           triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}.xlsx`);
           showToast('Tablas y contenido exportados a Excel (.xlsx)');
         }}
         onExportImagesZip={async () => {
+          if (!activeTab) return;
           showToast('Renderizando todas las páginas a PNG de alta resolución (.zip)...');
           const zipBlob = await exportAllPagesAsImagesZip(
             activeTab.pdfBytes,
@@ -1354,6 +1424,7 @@ export const App: React.FC = () => {
           showToast('Archivo ZIP de imágenes descargado.');
         }}
         onExportMarkdown={() => {
+          if (!activeTab) return;
           const md = exportTabToMarkdown(activeTab);
           triggerBlobDownload(
             new Blob([md], { type: 'text/markdown;charset=utf-8' }),
@@ -1362,6 +1433,7 @@ export const App: React.FC = () => {
           showToast('Exportado a Markdown (.md)');
         }}
         onExportHtml={() => {
+          if (!activeTab) return;
           const html = exportTabToHtml(activeTab);
           triggerBlobDownload(
             new Blob([html], { type: 'text/html;charset=utf-8' }),
@@ -1385,521 +1457,580 @@ export const App: React.FC = () => {
           await deferredPwaPrompt.prompt();
           setDeferredPwaPrompt(null);
         }}
+        uiTheme={uiTheme}
+        onChangeTheme={setUiTheme}
       />
 
-      {/* Main Workspace Area */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <LeftSidebar
-          panel={leftPanel}
-          setPanel={setLeftPanel}
-          tab={activeTab}
-          pdfProxy={activeProxy}
-          onJumpToPage={jumpToPage}
-          onMovePage={async (from, to) => {
-            const order = Array.from({ length: activeTab.pageCount }).map((_, i) => i);
-            const [moved] = order.splice(from, 1);
-            order.splice(to, 0, moved);
-            const next = await reorderPdfPages(activeTab.pdfBytes, order);
-            await replaceActivePdfBinary(next, `Mover página ${from + 1} a ${to + 1}`);
+      {/* Main Content: Either Home Welcome Hub OR Active Document Workspace */}
+      {isHomeActive || !activeTab ? (
+        <HomeWelcomeHub
+          openTabs={tabs}
+          recentDocs={recentDocs}
+          onSelectOpenTab={(id) => setActiveTabId(id)}
+          onOpenRecentDoc={async (entry) => {
+            const existing = tabs.find((t) => t.name === entry.name);
+            if (existing) {
+              setActiveTabId(existing.id);
+              return;
+            }
+            await openNewTabFromBytes(entry.name, entry.pdfBytes);
           }}
-          onRotatePage={async (idx) => {
-            const next = await rotatePdfPages(activeTab.pdfBytes, [idx], 90);
-            await replaceActivePdfBinary(next, `Rotar página ${idx + 1}`);
+          onRemoveRecentDoc={async (name) => {
+            await removeRecentDocumentEntry(name);
+            setRecentDocs(await loadRecentDocuments());
           }}
-          onDeletePage={async (idx) => {
-            const next = await deletePdfPages(activeTab.pdfBytes, [idx]);
-            await replaceActivePdfBinary(next, `Eliminar página ${idx + 1}`);
+          onOpenFilePicker={() => openPdfInputRef.current?.click()}
+          onImagesToPdfPicker={() => imagesToPdfInputRef.current?.click()}
+          onCreateTemplate={async (tpl) => {
+            const { name, bytes } = await generateTemplatePdf(tpl);
+            await openNewTabFromBytes(name, bytes);
           }}
-          onAddBookmark={(title, pageIndex) => {
-            updateActiveTab((t) => ({
-              ...t,
-              bookmarks: [...t.bookmarks, { id: `bm-custom-${Date.now()}`, title, pageIndex, level: 0 }],
-            }));
-            showToast(`Marcador añadido en Pág. ${pageIndex + 1}`);
+          onOpenMarkdownCreator={() => setActiveModal('markdown-create')}
+          onLoadDemoSuite={async () => {
+            const bytes = await generateDemoCorporatePdf('v1');
+            await openNewTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', bytes);
           }}
-          onAddCommentReply={(objectId, replyText) => {
-            updateActiveTab(
-              (t) => ({
-                ...t,
-                objects: t.objects.map((o) =>
-                  o.id === objectId
-                    ? {
-                        ...o,
-                        replies: [
-                          ...(o.replies || []),
-                          {
-                            id: `rep-${Date.now()}`,
-                            author: collabUserName,
-                            text: replyText,
-                            createdAt: new Date().toLocaleTimeString('es-ES', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            }),
-                          },
-                        ],
-                      }
-                    : o
-                ),
-              }),
-              'Respuesta en comentario'
-            );
-          }}
-          onUpdateObject={(objectId, patch) => {
-            updateActiveTab((t) => ({
-              ...t,
-              objects: t.objects.map((o) => (o.id === objectId ? { ...o, ...patch } : o)),
-            }));
-          }}
-          onToggleLayerVisibility={(layerName) => {
-            updateActiveTab((t) => {
-              const layerObjs = t.objects.filter((o) => (o.layerName || 'General') === layerName);
-              const currentlyAllVis = layerObjs.every((o) => o.visible !== false);
-              return {
-                ...t,
-                objects: t.objects.map((o) =>
-                  (o.layerName || 'General') === layerName ? { ...o, visible: !currentlyAllVis } : o
-                ),
-              };
-            });
-          }}
-          onRestoreHistoryIndex={(idx) => {
-            const snap = activeTab.history[idx];
-            if (!snap) return;
-            updateActiveTab((t) => ({
-              ...t,
-              objects: snap.objects,
-              nativeTextBlocks: snap.nativeTextBlocks,
-              watermark: snap.watermark,
-              headerFooter: snap.headerFooter,
-              bates: snap.bates,
-              historyIndex: idx,
-            }));
-            showToast(`Estado restaurado: ${snap.label}`);
-          }}
-        />
-
-        {/* Center Document Viewport (supports Ctrl+Wheel Zoom, Hand Drag-to-Pan & Horizontal Scroll at High Zoom) */}
-        <main
-          ref={viewportScrollRef}
-          onMouseDown={(e) => {
-            const el = viewportScrollRef.current;
-            if (!el) return;
-            if (activeTool === 'hand' || e.button === 1) {
-              if (e.button === 1) e.preventDefault();
-              handPanRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                scrollL: el.scrollLeft,
-                scrollT: el.scrollTop,
-              };
+          onLaunchQuickWorkflow={(opts) => {
+            if (tabs.length > 0) {
+              setActiveTabId(tabs[tabs.length - 1].id);
+              setRibbonTab(opts.ribbon);
+              if (opts.tool) setActiveTool(opts.tool);
+              if (opts.modal) setActiveModal(opts.modal);
+            } else {
+              pendingWorkflowRef.current = opts;
+              showToast('Selecciona el PDF sobre el que deseas usar esta herramienta.');
+              openPdfInputRef.current?.click();
             }
           }}
-          onMouseMove={(e) => {
-            if (!handPanRef.current.active || !viewportScrollRef.current) return;
-            const dx = e.clientX - handPanRef.current.startX;
-            const dy = e.clientY - handPanRef.current.startY;
-            viewportScrollRef.current.scrollLeft = handPanRef.current.scrollL - dx;
-            viewportScrollRef.current.scrollTop = handPanRef.current.scrollT - dy;
-          }}
-          onMouseUp={() => {
-            handPanRef.current.active = false;
-          }}
-          onMouseLeave={() => {
-            handPanRef.current.active = false;
-          }}
-          className={`flex-1 overflow-auto bg-slate-950/90 p-6 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''}`}
-        >
-          {activeTab.viewMode === 'reflow' ? (
-            <ReflowReaderView
-              tab={activeTab}
-              onToggleBionic={() => updateActiveTab((t) => ({ ...t, bionicReading: !t.bionicReading }))}
-              onExitReflow={() => updateActiveTab((t) => ({ ...t, viewMode: 'continuous' }))}
-            />
-          ) : (
-            activeProxy && (
-              <div
-                className={
-                  activeTab.viewMode === 'two-page'
-                    ? 'min-w-full w-fit mx-auto flex flex-wrap items-start justify-center gap-6'
-                    : 'min-w-full w-fit mx-auto flex flex-col items-center'
-                }
-              >
-                {pagesToRender.map((pIdx) => (
-                  <div
-                    key={pIdx}
-                    ref={(el) => {
-                      pageRefs.current[pIdx] = el;
-                    }}
-                  >
-                    <PdfPageCanvas
-                      pdfProxy={activeProxy}
-                      pageIndex={pIdx}
-                      totalPages={activeTab.pageCount}
-                      zoom={activeTab.zoom}
-                      readingFilter={activeTab.readingFilter}
-                      activeTool={activeTool}
-                      activeColor={activeColor}
-                      activeStamp={activeStamp}
-                      nativeBlocks={activeTab.nativeTextBlocks.filter((b) => b.pageIndex === pIdx)}
-                      objects={activeTab.objects.filter((o) => o.pageIndex === pIdx)}
-                      selectedObjectId={selectedObjectId}
-                      onSelectObject={(id) => {
-                        setSelectedObjectId(id);
-                        if (id && rightPanel === 'none') setRightPanel('properties');
-                      }}
-                      onUpdateNativeBlock={(blockId: string, patch: Partial<NativeTextBlock>) => {
-                        updateActiveTab(
-                          (t) => ({
-                            ...t,
-                            nativeTextBlocks: t.nativeTextBlocks.map((b) =>
-                              b.id === blockId ? { ...b, ...patch } : b
-                            ),
-                          }),
-                          'Edición de texto PDF nativo'
-                        );
-                        if (collabSessionRef.current) {
-                          collabSessionRef.current.broadcast({
-                            type: 'native-text-update',
-                            senderId: collabSessionRef.current.localPeerId,
-                            blockId,
-                            patch,
-                          });
-                        }
-                      }}
-                      onAddObject={(obj) => {
-                        updateActiveTab((t) => ({ ...t, objects: [...t.objects, obj] }), `Añadir ${obj.kind}`);
-                      }}
-                      onUpdateObject={(id, patch) => {
-                        updateActiveTab((t) => ({
-                          ...t,
-                          objects: t.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
-                        }));
-                      }}
-                      onDeleteObject={(id) => {
-                        updateActiveTab(
-                          (t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) }),
-                          'Eliminar elemento'
-                        );
-                        if (selectedObjectId === id) setSelectedObjectId(null);
-                      }}
-                      scaleCalibration={activeTab.scaleCalibration}
-                      onUpdateCalibration={(cal) => {
-                        updateActiveTab((t) => ({ ...t, scaleCalibration: cal }));
-                        setActiveTool('measure-distance');
-                        showToast(`Escala calibrada: ${cal.scaleLabel}`);
-                      }}
-                      onCropPage={async (pgIdx, rect) => {
-                        const next = await cropPdfPageNormalized(activeTab.pdfBytes, pgIdx, rect);
-                        await replaceActivePdfBinary(next, `Recortar página ${pgIdx + 1}`);
-                        setActiveTool('select');
-                      }}
-                      onSnapshotCaptured={(dataUrl) => {
-                        const a = document.createElement('a');
-                        a.href = dataUrl;
-                        a.download = `instantanea_pag_${pIdx + 1}.png`;
-                        a.click();
-                        showToast('Instantánea de área capturada y descargada (.png)');
-                        setActiveTool('select');
-                      }}
-                      watermark={activeTab.watermark}
-                      headerFooter={activeTab.headerFooter}
-                      bates={activeTab.bates}
-                      searchQuery={searchQuery}
-                      onJumpToPage={jumpToPage}
-                      pendingSignatureDataUrl={pendingSignatureUrl}
-                      onConsumePendingSignature={() => {
-                        setPendingSignatureUrl(null);
-                        showToast('Firma electrónica estampada sobre el documento.');
-                      }}
-                      onRequestImageUploadAt={(pgIdx, pt) => {
-                        setPendingImgTarget({ pageIndex: pgIdx, pt });
-                        insertImageInputRef.current?.click();
-                      }}
-                      remoteCursors={activePeersArray.filter((rc) => rc.pageIndex === pIdx)}
-                      onCursorMoveNormalized={(pgIdx, pt) => {
-                        if (!collabSessionRef.current) return;
-                        const now = performance.now();
-                        if (now - lastCursorSentRef.current < 48) return;
-                        lastCursorSentRef.current = now;
-                        collabSessionRef.current.broadcast({
-                          type: 'cursor',
-                          senderId: collabSessionRef.current.localPeerId,
-                          userName: collabUserName,
-                          color: collabColor,
-                          pageIndex: pgIdx,
-                          x: pt.x,
-                          y: pt.y,
-                        });
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )
-          )}
-        </main>
-
-        {/* Right Intelligence, P2P Collab, MindMap, Tables, Security & Properties Drawer */}
-        <RightPanels
-          panel={rightPanel}
-          setPanel={setRightPanel}
-          tab={activeTab}
-          selectedObject={selectedObject}
-          onUpdateObject={(id, patch) => {
-            updateActiveTab((t) => ({
-              ...t,
-              objects: t.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
-            }));
-          }}
-          onDeleteObject={(id) => {
-            updateActiveTab(
-              (t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) }),
-              'Eliminar objeto'
-            );
-            setSelectedObjectId(null);
-          }}
-          onAddObjects={(objs) => {
-            updateActiveTab(
-              (t) => ({ ...t, objects: [...t.objects, ...objs] }),
-              `Añadir ${objs.length} marcas PII`
-            );
-            showToast(`${objs.length} elementos marcados.`);
-          }}
-          onApplyAllRedactions={handleApplyAllRedactions}
-          onUpdateMetadata={(meta: PdfMetadataInfo) => updateActiveTab((t) => ({ ...t, metadata: meta }))}
-          onSanitizeMetadata={() => {
-            updateActiveTab(
-              (t) => ({
-                ...t,
-                metadata: {
-                  title: '',
-                  author: '',
-                  subject: '',
-                  keywords: '',
-                  creator: '',
-                  producer: '',
-                  creationDate: '',
-                  modificationDate: '',
-                },
-              }),
-              'Sanitizar metadatos ocultos'
-            );
-            showToast('Metadatos limpiados de la sesión.');
-          }}
-          onSetCryptoSeal={(seal: CryptoSealInfo) => {
-            updateActiveTab((t) => ({ ...t, cryptoSeal: seal }), 'Sello Criptográfico SHA-256');
-            showToast('Documento sellado criptográficamente con ECDSA P-256 + SHA-256.');
-          }}
-          onUpdateTables={(tables: ExtractedTable[]) => updateActiveTab((t) => ({ ...t, extractedTables: tables }))}
-          onExportExcel={(tables) => {
-            const blob = exportTablesToExcelXlsx(activeTab, tables);
-            triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}_tablas.xlsx`);
-            showToast('Exportado a Excel (.xlsx)');
-          }}
-          onJumpToPage={jumpToPage}
-          onRunPipeline={handleRunMacroPipeline}
-          collabProps={{
-            isConnected: collabConnected,
-            roomCode: collabRoomCode,
-            statusText: collabStatus,
-            userName: collabUserName,
-            userColor: collabColor,
-            onChangeUserName: (name) => {
-              setCollabUserName(name);
-              if (collabSessionRef.current) collabSessionRef.current.userName = name;
-            },
-            onCreateRoom: () => {
-              const newCode = generateRoomCode();
-              startCollabRoom(newCode, true);
-              showToast(`Sala P2P ${newCode} creada. Copia el enlace para invitar.`);
-            },
-            onJoinRoom: (code) => {
-              startCollabRoom(code, false);
-            },
-            onLeaveRoom: () => {
-              collabSessionRef.current?.destroy();
-              collabSessionRef.current = null;
-              setCollabConnected(false);
-              setRemotePeers({});
-              setCollabStatus('Desconectado');
-              showToast('Has salido de la sala P2P.');
-            },
-            onBroadcastMyPage: () => {
-              if (!collabSessionRef.current) return;
-              collabSessionRef.current.broadcast({
-                type: 'presenter-jump',
-                senderId: collabSessionRef.current.localPeerId,
-                userName: collabUserName,
-                pageIndex: activeTab.currentPage,
-              });
-              showToast(`Guiando a todos los participantes a la Página ${activeTab.currentPage + 1}`);
-            },
-            peers: activePeersArray,
-            chatMessages: collabChat,
-            onSendChat: (text) => {
-              if (!collabSessionRef.current) return;
-              const chatMsg: CollabChatMessage = {
-                id: `c-${Date.now()}`,
-                peerId: collabSessionRef.current.localPeerId,
-                userName: collabUserName,
-                color: collabColor,
-                text,
-                timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-              };
-              setCollabChat((prev) => [...prev, chatMsg]);
-              collabSessionRef.current.broadcast({
-                type: 'chat',
-                senderId: collabSessionRef.current.localPeerId,
-                msg: chatMsg,
-              });
-            },
+          uiTheme={uiTheme}
+          onChangeTheme={setUiTheme}
+          isOnline={isOnline}
+          canInstallPwa={Boolean(deferredPwaPrompt)}
+          onInstallPwa={async () => {
+            if (!deferredPwaPrompt) return;
+            await deferredPwaPrompt.prompt();
+            setDeferredPwaPrompt(null);
           }}
         />
-      </div>
+      ) : (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <LeftSidebar
+            panel={leftPanel}
+            setPanel={setLeftPanel}
+            tab={activeTab}
+            pdfProxy={activeProxy}
+            onJumpToPage={jumpToPage}
+            onMovePage={async (from, to) => {
+              const order = Array.from({ length: activeTab.pageCount }).map((_, i) => i);
+              const [moved] = order.splice(from, 1);
+              order.splice(to, 0, moved);
+              const next = await reorderPdfPages(activeTab.pdfBytes, order);
+              await replaceActivePdfBinary(next, `Mover página ${from + 1} a ${to + 1}`);
+            }}
+            onRotatePage={async (idx) => {
+              const next = await rotatePdfPages(activeTab.pdfBytes, [idx], 90);
+              await replaceActivePdfBinary(next, `Rotar página ${idx + 1}`);
+            }}
+            onDeletePage={async (idx) => {
+              const next = await deletePdfPages(activeTab.pdfBytes, [idx]);
+              await replaceActivePdfBinary(next, `Eliminar página ${idx + 1}`);
+            }}
+            onAddBookmark={(title, pageIndex) => {
+              updateActiveTab((t) => ({
+                ...t,
+                bookmarks: [...t.bookmarks, { id: `bm-custom-${Date.now()}`, title, pageIndex, level: 0 }],
+              }));
+              showToast(`Marcador añadido en Pág. ${pageIndex + 1}`);
+            }}
+            onAddCommentReply={(objectId, replyText) => {
+              updateActiveTab(
+                (t) => ({
+                  ...t,
+                  objects: t.objects.map((o) =>
+                    o.id === objectId
+                      ? {
+                          ...o,
+                          replies: [
+                            ...(o.replies || []),
+                            {
+                              id: `rep-${Date.now()}`,
+                              author: collabUserName,
+                              text: replyText,
+                              createdAt: new Date().toLocaleTimeString('es-ES', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              }),
+                            },
+                          ],
+                        }
+                      : o
+                  ),
+                }),
+                'Respuesta en comentario'
+              );
+            }}
+            onUpdateObject={(objectId, patch) => {
+              updateActiveTab((t) => ({
+                ...t,
+                objects: t.objects.map((o) => (o.id === objectId ? { ...o, ...patch } : o)),
+              }));
+            }}
+            onToggleLayerVisibility={(layerName) => {
+              updateActiveTab((t) => {
+                const layerObjs = t.objects.filter((o) => (o.layerName || 'General') === layerName);
+                const currentlyAllVis = layerObjs.every((o) => o.visible !== false);
+                return {
+                  ...t,
+                  objects: t.objects.map((o) =>
+                    (o.layerName || 'General') === layerName ? { ...o, visible: !currentlyAllVis } : o
+                  ),
+                };
+              });
+            }}
+            onRestoreHistoryIndex={(idx) => {
+              const snap = activeTab.history[idx];
+              if (!snap) return;
+              updateActiveTab((t) => ({
+                ...t,
+                objects: snap.objects,
+                nativeTextBlocks: snap.nativeTextBlocks,
+                watermark: snap.watermark,
+                headerFooter: snap.headerFooter,
+                bates: snap.bates,
+                historyIndex: idx,
+              }));
+              showToast(`Estado restaurado: ${snap.label}`);
+            }}
+          />
 
-      {/* Bottom Foxit-Style Status Bar + PWA Offline & IndexedDB Vault Indicator */}
-      <footer className="h-7 px-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400 select-none z-30">
+          {/* Center Document Viewport */}
+          <main
+            ref={viewportScrollRef}
+            onMouseDown={(e) => {
+              const el = viewportScrollRef.current;
+              if (!el) return;
+              if (activeTool === 'hand' || e.button === 1) {
+                if (e.button === 1) e.preventDefault();
+                handPanRef.current = {
+                  active: true,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  scrollL: el.scrollLeft,
+                  scrollT: el.scrollTop,
+                };
+              }
+            }}
+            onMouseMove={(e) => {
+              if (!handPanRef.current.active || !viewportScrollRef.current) return;
+              const dx = e.clientX - handPanRef.current.startX;
+              const dy = e.clientY - handPanRef.current.startY;
+              viewportScrollRef.current.scrollLeft = handPanRef.current.scrollL - dx;
+              viewportScrollRef.current.scrollTop = handPanRef.current.scrollT - dy;
+            }}
+            onMouseUp={() => {
+              handPanRef.current.active = false;
+            }}
+            onMouseLeave={() => {
+              handPanRef.current.active = false;
+            }}
+            className={`flex-1 overflow-auto bg-app-canvas p-6 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          >
+            {activeTab.viewMode === 'reflow' ? (
+              <ReflowReaderView
+                tab={activeTab}
+                onToggleBionic={() => updateActiveTab((t) => ({ ...t, bionicReading: !t.bionicReading }))}
+                onExitReflow={() => updateActiveTab((t) => ({ ...t, viewMode: 'continuous' }))}
+              />
+            ) : (
+              activeProxy && (
+                <div
+                  className={
+                    activeTab.viewMode === 'two-page'
+                      ? 'min-w-full w-fit mx-auto flex flex-wrap items-start justify-center gap-6'
+                      : 'min-w-full w-fit mx-auto flex flex-col items-center'
+                  }
+                >
+                  {pagesToRender.map((pIdx) => (
+                    <div
+                      key={pIdx}
+                      ref={(el) => {
+                        pageRefs.current[pIdx] = el;
+                      }}
+                    >
+                      <PdfPageCanvas
+                        pdfProxy={activeProxy}
+                        pageIndex={pIdx}
+                        totalPages={activeTab.pageCount}
+                        zoom={activeTab.zoom}
+                        readingFilter={activeTab.readingFilter}
+                        activeTool={activeTool}
+                        activeColor={activeColor}
+                        activeStamp={activeStamp}
+                        nativeBlocks={activeTab.nativeTextBlocks.filter((b) => b.pageIndex === pIdx)}
+                        objects={activeTab.objects.filter((o) => o.pageIndex === pIdx)}
+                        selectedObjectId={selectedObjectId}
+                        onSelectObject={(id) => {
+                          setSelectedObjectId(id);
+                          if (id && rightPanel === 'none') setRightPanel('properties');
+                        }}
+                        onUpdateNativeBlock={(blockId: string, patch: Partial<NativeTextBlock>) => {
+                          updateActiveTab(
+                            (t) => ({
+                              ...t,
+                              nativeTextBlocks: t.nativeTextBlocks.map((b) =>
+                                b.id === blockId ? { ...b, ...patch } : b
+                              ),
+                            }),
+                            'Edición de texto PDF nativo'
+                          );
+                          if (collabSessionRef.current) {
+                            collabSessionRef.current.broadcast({
+                              type: 'native-text-update',
+                              senderId: collabSessionRef.current.localPeerId,
+                              blockId,
+                              patch,
+                            });
+                          }
+                        }}
+                        onAddObject={(obj) => {
+                          updateActiveTab((t) => ({ ...t, objects: [...t.objects, obj] }), `Añadir ${obj.kind}`);
+                        }}
+                        onUpdateObject={(id, patch) => {
+                          updateActiveTab((t) => ({
+                            ...t,
+                            objects: t.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+                          }));
+                        }}
+                        onDeleteObject={(id) => {
+                          updateActiveTab(
+                            (t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) }),
+                            'Eliminar elemento'
+                          );
+                          if (selectedObjectId === id) setSelectedObjectId(null);
+                        }}
+                        scaleCalibration={activeTab.scaleCalibration}
+                        onUpdateCalibration={(cal) => {
+                          updateActiveTab((t) => ({ ...t, scaleCalibration: cal }));
+                          setActiveTool('measure-distance');
+                          showToast(`Escala calibrada: ${cal.scaleLabel}`);
+                        }}
+                        onCropPage={async (pgIdx, rect) => {
+                          const next = await cropPdfPageNormalized(activeTab.pdfBytes, pgIdx, rect);
+                          await replaceActivePdfBinary(next, `Recortar página ${pgIdx + 1}`);
+                          setActiveTool('select');
+                        }}
+                        onSnapshotCaptured={(dataUrl) => {
+                          const a = document.createElement('a');
+                          a.href = dataUrl;
+                          a.download = `instantanea_pag_${pIdx + 1}.png`;
+                          a.click();
+                          showToast('Instantánea de área capturada y descargada (.png)');
+                          setActiveTool('select');
+                        }}
+                        watermark={activeTab.watermark}
+                        headerFooter={activeTab.headerFooter}
+                        bates={activeTab.bates}
+                        searchQuery={searchQuery}
+                        onJumpToPage={jumpToPage}
+                        pendingSignatureDataUrl={pendingSignatureUrl}
+                        onConsumePendingSignature={() => {
+                          setPendingSignatureUrl(null);
+                          showToast('Firma electrónica estampada sobre el documento.');
+                        }}
+                        onRequestImageUploadAt={(pgIdx, pt) => {
+                          setPendingImgTarget({ pageIndex: pgIdx, pt });
+                          insertImageInputRef.current?.click();
+                        }}
+                        remoteCursors={activePeersArray.filter((rc) => rc.pageIndex === pIdx)}
+                        onCursorMoveNormalized={(pgIdx, pt) => {
+                          if (!collabSessionRef.current) return;
+                          const now = performance.now();
+                          if (now - lastCursorSentRef.current < 48) return;
+                          lastCursorSentRef.current = now;
+                          collabSessionRef.current.broadcast({
+                            type: 'cursor',
+                            senderId: collabSessionRef.current.localPeerId,
+                            userName: collabUserName,
+                            color: collabColor,
+                            pageIndex: pgIdx,
+                            x: pt.x,
+                            y: pt.y,
+                          });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </main>
+
+          {/* Right Intelligence, P2P Collab, MindMap, Tables, Security & Properties Drawer */}
+          <RightPanels
+            panel={rightPanel}
+            setPanel={setRightPanel}
+            tab={activeTab}
+            selectedObject={selectedObject}
+            onUpdateObject={(id, patch) => {
+              updateActiveTab((t) => ({
+                ...t,
+                objects: t.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+              }));
+            }}
+            onDeleteObject={(id) => {
+              updateActiveTab(
+                (t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) }),
+                'Eliminar objeto'
+              );
+              setSelectedObjectId(null);
+            }}
+            onAddObjects={(objs) => {
+              updateActiveTab(
+                (t) => ({ ...t, objects: [...t.objects, ...objs] }),
+                `Añadir ${objs.length} marcas PII`
+              );
+              showToast(`${objs.length} elementos marcados.`);
+            }}
+            onApplyAllRedactions={handleApplyAllRedactions}
+            onUpdateMetadata={(meta: PdfMetadataInfo) => updateActiveTab((t) => ({ ...t, metadata: meta }))}
+            onSanitizeMetadata={() => {
+              updateActiveTab(
+                (t) => ({
+                  ...t,
+                  metadata: {
+                    title: '',
+                    author: '',
+                    subject: '',
+                    keywords: '',
+                    creator: '',
+                    producer: '',
+                    creationDate: '',
+                    modificationDate: '',
+                  },
+                }),
+                'Sanitizar metadatos ocultos'
+              );
+              showToast('Metadatos limpiados de la sesión.');
+            }}
+            onSetCryptoSeal={(seal: CryptoSealInfo) => {
+              updateActiveTab((t) => ({ ...t, cryptoSeal: seal }), 'Sello Criptográfico SHA-256');
+              showToast('Documento sellado criptográficamente con ECDSA P-256 + SHA-256.');
+            }}
+            onUpdateTables={(tables: ExtractedTable[]) => updateActiveTab((t) => ({ ...t, extractedTables: tables }))}
+            onExportExcel={(tables) => {
+              const blob = exportTablesToExcelXlsx(activeTab, tables);
+              triggerBlobDownload(blob, `${activeTab.name.replace(/\.pdf$/i, '')}_tablas.xlsx`);
+              showToast('Exportado a Excel (.xlsx)');
+            }}
+            onJumpToPage={jumpToPage}
+            onRunPipeline={handleRunMacroPipeline}
+            collabProps={{
+              isConnected: collabConnected,
+              roomCode: collabRoomCode,
+              statusText: collabStatus,
+              userName: collabUserName,
+              userColor: collabColor,
+              onChangeUserName: (name) => {
+                setCollabUserName(name);
+                if (collabSessionRef.current) collabSessionRef.current.userName = name;
+              },
+              onCreateRoom: () => {
+                const newCode = generateRoomCode();
+                startCollabRoom(newCode, true);
+                showToast(`Sala P2P ${newCode} creada. Copia el enlace para invitar.`);
+              },
+              onJoinRoom: (code) => {
+                startCollabRoom(code, false);
+              },
+              onLeaveRoom: () => {
+                collabSessionRef.current?.destroy();
+                collabSessionRef.current = null;
+                setCollabConnected(false);
+                setRemotePeers({});
+                setCollabStatus('Desconectado');
+                showToast('Has salido de la sala P2P.');
+              },
+              onBroadcastMyPage: () => {
+                if (!collabSessionRef.current) return;
+                collabSessionRef.current.broadcast({
+                  type: 'presenter-jump',
+                  senderId: collabSessionRef.current.localPeerId,
+                  userName: collabUserName,
+                  pageIndex: activeTab.currentPage,
+                });
+                showToast(`Guiando a todos los participantes a la Página ${activeTab.currentPage + 1}`);
+              },
+              peers: activePeersArray,
+              chatMessages: collabChat,
+              onSendChat: (text) => {
+                if (!collabSessionRef.current) return;
+                const chatMsg: CollabChatMessage = {
+                  id: `c-${Date.now()}`,
+                  peerId: collabSessionRef.current.localPeerId,
+                  userName: collabUserName,
+                  color: collabColor,
+                  text,
+                  timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+                };
+                setCollabChat((prev) => [...prev, chatMsg]);
+                collabSessionRef.current.broadcast({
+                  type: 'chat',
+                  senderId: collabSessionRef.current.localPeerId,
+                  msg: chatMsg,
+                });
+              },
+            }}
+          />
+        </div>
+      )}
+
+      {/* Bottom Foxit-Style Status Bar */}
+      <footer className="h-7 px-3 bg-app-topbar border-t border-app-border flex items-center justify-between text-[11px] text-app-sec select-none z-30">
         <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
-          <span className="flex items-center gap-1 text-emerald-400 font-medium shrink-0">
+          <span className="flex items-center gap-1 text-emerald-600 font-semibold shrink-0">
             <Lock className="w-3 h-3" /> Zero-Cloud Local
           </span>
 
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1 text-slate-300 shrink-0">
+          <span className="text-app-borderstrong">|</span>
+          <span className="flex items-center gap-1 text-app-sec shrink-0">
             {isOnline ? (
-              <Wifi className="w-3 h-3 text-emerald-400" />
+              <Wifi className="w-3 h-3 text-emerald-600" />
             ) : (
-              <WifiOff className="w-3 h-3 text-amber-400" />
+              <WifiOff className="w-3 h-3 text-amber-600" />
             )}
             <span>{isOnline ? 'PWA Lista' : 'Modo Offline Activo'}</span>
           </span>
 
           {vaultSavedAt && (
             <>
-              <span className="text-slate-700 hidden md:inline">|</span>
-              <span className="hidden md:flex items-center gap-1 text-indigo-300 font-mono shrink-0">
-                <Database className="w-3 h-3" /> IndexedDB: {vaultSavedAt}
+              <span className="text-app-borderstrong hidden md:inline">|</span>
+              <span className="hidden md:flex items-center gap-1 text-indigo-600 font-mono shrink-0">
+                <Database className="w-3 h-3" /> Bóveda Local: {vaultSavedAt}
               </span>
             </>
           )}
 
-          {activeTab.cryptoSeal && (
+          {activeTab?.cryptoSeal && (
             <>
-              <span className="text-slate-700 hidden lg:inline">|</span>
-              <span className="hidden lg:flex items-center gap-1 text-emerald-300 font-mono shrink-0">
+              <span className="text-app-borderstrong hidden lg:inline">|</span>
+              <span className="hidden lg:flex items-center gap-1 text-emerald-600 font-mono shrink-0">
                 <ShieldCheck className="w-3.5 h-3.5" /> SHA-256: {activeTab.cryptoSeal.sha256Hash.slice(0, 10)}...
               </span>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={activeTab.currentPage <= 0}
-              onClick={() => jumpToPage(activeTab.currentPage - 1)}
-              className="p-0.5 hover:bg-slate-800 rounded disabled:opacity-30"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span className="font-mono text-slate-200">
-              Pág. {activeTab.currentPage + 1} / {activeTab.pageCount}
-            </span>
-            <button
-              type="button"
-              disabled={activeTab.currentPage >= activeTab.pageCount - 1}
-              onClick={() => jumpToPage(activeTab.currentPage + 1)}
-              className="p-0.5 hover:bg-slate-800 rounded disabled:opacity-30"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+        {activeTab && !isHomeActive ? (
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={activeTab.currentPage <= 0}
+                onClick={() => jumpToPage(activeTab.currentPage - 1)}
+                className="p-0.5 hover:bg-app-hover rounded disabled:opacity-30"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono font-semibold text-app-text">
+                Pág. {activeTab.currentPage + 1} / {activeTab.pageCount}
+              </span>
+              <button
+                type="button"
+                disabled={activeTab.currentPage >= activeTab.pageCount - 1}
+                onClick={() => jumpToPage(activeTab.currentPage + 1)}
+                className="p-0.5 hover:bg-app-hover rounded disabled:opacity-30"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <span className="text-app-borderstrong">|</span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTabZoom(activeTab.zoom - 0.15)}
+                className="p-0.5 hover:bg-app-hover rounded text-app-sec hover:text-app-text"
+                title="Alejar (Ctrl + -)"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+
+              <input
+                type="range"
+                min={25}
+                max={400}
+                step={5}
+                value={Math.round(activeTab.zoom * 100)}
+                onChange={(e) => setTabZoom(Number(e.target.value) / 100)}
+                className="w-20 sm:w-28 accent-indigo-600 cursor-pointer h-1.5"
+                title="Deslizador de Zoom (25% - 400%)"
+              />
+
+              <button
+                type="button"
+                onClick={() => setTabZoom(activeTab.zoom + 0.15)}
+                className="p-0.5 hover:bg-app-hover rounded text-app-sec hover:text-app-text"
+                title="Acercar (Ctrl + +)"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+
+              <select
+                value={
+                  [25, 50, 75, 100, 112, 125, 150, 200, 300, 400].includes(Math.round(activeTab.zoom * 100))
+                    ? String(Math.round(activeTab.zoom * 100))
+                    : 'custom'
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === 'fit-width') handleFitWidth();
+                  else if (v === 'fit-page') handleFitPage();
+                  else if (v !== 'custom') setTabZoom(Number(v) / 100);
+                }}
+                className="bg-app-panel border border-app-border rounded px-1.5 py-0.2 font-mono text-[11px] text-app-text focus:outline-none focus:border-indigo-500"
+                title="Nivel de Zoom"
+              >
+                {![25, 50, 75, 100, 112, 125, 150, 200, 300, 400].includes(Math.round(activeTab.zoom * 100)) && (
+                  <option value="custom">{Math.round(activeTab.zoom * 100)}%</option>
+                )}
+                <option value="fit-width">Ajustar Ancho</option>
+                <option value="fit-page">Ajustar Pág.</option>
+                <option value="25">25%</option>
+                <option value="50">50%</option>
+                <option value="75">75%</option>
+                <option value="100">100%</option>
+                <option value="112">112%</option>
+                <option value="125">125%</option>
+                <option value="150">150%</option>
+                <option value="200">200%</option>
+                <option value="300">300%</option>
+                <option value="400">400%</option>
+              </select>
+            </div>
           </div>
-
-          <span className="text-slate-700">|</span>
-
-          {/* Interactive Foxit / Adobe Bottom Status Bar Zoom Controls */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setTabZoom(activeTab.zoom - 0.15)}
-              className="p-0.5 hover:bg-slate-800 rounded text-slate-300 hover:text-white"
-              title="Alejar (Ctrl + -)"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-
-            <input
-              type="range"
-              min={25}
-              max={400}
-              step={5}
-              value={Math.round(activeTab.zoom * 100)}
-              onChange={(e) => setTabZoom(Number(e.target.value) / 100)}
-              className="w-20 sm:w-28 accent-indigo-500 cursor-pointer h-1.5"
-              title="Deslizador de Zoom (25% - 400%)"
-            />
-
-            <button
-              type="button"
-              onClick={() => setTabZoom(activeTab.zoom + 0.15)}
-              className="p-0.5 hover:bg-slate-800 rounded text-slate-300 hover:text-white"
-              title="Acercar (Ctrl + +)"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-
-            <select
-              value={
-                [25, 50, 75, 100, 112, 125, 150, 200, 300, 400].includes(Math.round(activeTab.zoom * 100))
-                  ? String(Math.round(activeTab.zoom * 100))
-                  : 'custom'
-              }
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === 'fit-width') handleFitWidth();
-                else if (v === 'fit-page') handleFitPage();
-                else if (v !== 'custom') setTabZoom(Number(v) / 100);
-              }}
-              className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.2 font-mono text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
-              title="Nivel de Zoom"
-            >
-              {![25, 50, 75, 100, 112, 125, 150, 200, 300, 400].includes(Math.round(activeTab.zoom * 100)) && (
-                <option value="custom">{Math.round(activeTab.zoom * 100)}%</option>
-              )}
-              <option value="fit-width">Ajustar Ancho</option>
-              <option value="fit-page">Ajustar Pág.</option>
-              <option value="25">25%</option>
-              <option value="50">50%</option>
-              <option value="75">75%</option>
-              <option value="100">100%</option>
-              <option value="112">112%</option>
-              <option value="125">125%</option>
-              <option value="150">150%</option>
-              <option value="200">200%</option>
-              <option value="300">300%</option>
-              <option value="400">400%</option>
-            </select>
-          </div>
-        </div>
+        ) : (
+          <span className="text-[11px] text-app-muted">WICER PDF Studio · Página de Inicio</span>
+        )}
       </footer>
 
       {/* Toast Notification Pill */}
       {toast && (
-        <div className="fixed bottom-10 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 border border-indigo-500/50 text-xs font-medium text-white shadow-xl flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+        <div className="fixed bottom-10 right-5 z-50 px-4 py-2.5 rounded-xl bg-app-panel border border-indigo-500/40 text-xs font-semibold text-app-text shadow-xl flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
           <span>{toast}</span>
         </div>
       )}
 
       {/* Password & AES-256 Encryption Modal */}
-      <PasswordEncryptModal
-        isOpen={encryptModalOpen}
-        docName={activeTab.name}
-        onClose={() => setEncryptModalOpen(false)}
-        onConfirmEncrypt={handleConfirmPasswordEncrypt}
-      />
+      {activeTab && (
+        <PasswordEncryptModal
+          isOpen={encryptModalOpen}
+          docName={activeTab.name}
+          onClose={() => setEncryptModalOpen(false)}
+          onConfirmEncrypt={handleConfirmPasswordEncrypt}
+        />
+      )}
 
       {/* Specialized Studio Modals */}
       <StudioModals
@@ -1940,6 +2071,7 @@ export const App: React.FC = () => {
           showToast(`${injectedBlocks.length} líneas OCR convertidas en texto editable sobre la página.`);
         }}
         onMovePage={async (from, to) => {
+          if (!activeTab) return;
           const order = Array.from({ length: activeTab.pageCount }).map((_, i) => i);
           const [moved] = order.splice(from, 1);
           order.splice(to, 0, moved);
@@ -1947,14 +2079,17 @@ export const App: React.FC = () => {
           await replaceActivePdfBinary(next, `Mover página ${from + 1} a ${to + 1}`);
         }}
         onRotatePage={async (idx) => {
+          if (!activeTab) return;
           const next = await rotatePdfPages(activeTab.pdfBytes, [idx], 90);
           await replaceActivePdfBinary(next, `Rotar página ${idx + 1}`);
         }}
         onDeletePage={async (idx) => {
+          if (!activeTab) return;
           const next = await deletePdfPages(activeTab.pdfBytes, [idx]);
           await replaceActivePdfBinary(next, `Eliminar página ${idx + 1}`);
         }}
         onExtractPages={async (indices) => {
+          if (!activeTab) return;
           const extracted = await extractPdfPages(activeTab.pdfBytes, indices);
           await openNewTabFromBytes(`Division_${indices.map((i) => i + 1).join('-')}.pdf`, extracted);
         }}

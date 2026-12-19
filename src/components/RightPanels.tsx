@@ -111,7 +111,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       id: 'welcome',
       role: 'assistant',
       content:
-        'Motor de Inteligencia Documental activo (100% Local Zero-Cloud). Pídeme un resumen ejecutivo, auditoría de riesgos legales, detección de PII o conecta tu propio modelo Ollama/Gemini/OpenAI.',
+        'Asistente de WICER PDF activo (100% Local Zero-Cloud). Pídeme un resumen ejecutivo, auditoría de riesgos legales, detección de datos personales PII o conecta tu propio modelo Ollama/Gemini/OpenAI.',
       timestamp: 'Ahora',
     },
   ]);
@@ -170,18 +170,18 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           .map((lf, j) => {
             const ly = by - 16 + j * 24;
             return `<line x1="460" y1="${by + 16}" x2="510" y2="${ly + 10}" stroke="#6366f1" stroke-width="1.5"/>
-            <rect x="510" y="${ly}" width="220" height="20" rx="5" fill="#1e293b" stroke="#475569"/>
-            <text x="520" y="${ly + 14}" fill="#e2e8f0" font-family="sans-serif" font-size="11">${lf.label.replace(/[<>&]/g, '')}</text>`;
+            <rect x="510" y="${ly}" width="220" height="20" rx="5" fill="#ffffff" stroke="#cbd5e1"/>
+            <text x="520" y="${ly + 14}" fill="#1e293b" font-family="sans-serif" font-size="11">${lf.label.replace(/[<>&]/g, '')}</text>`;
           })
           .join('');
-        return `<line x1="210" y1="${svgHeight / 2}" x2="265" y2="${by + 16}" stroke="#818cf8" stroke-width="2"/>
-        <rect x="265" y="${by}" width="195" height="32" rx="7" fill="#312e81" stroke="#6366f1"/>
-        <text x="276" y="${by + 20}" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">${b.label.replace(/[<>&]/g, '')}</text>
+        return `<line x1="210" y1="${svgHeight / 2}" x2="265" y2="${by + 16}" stroke="#6366f1" stroke-width="2"/>
+        <rect x="265" y="${by}" width="195" height="32" rx="7" fill="#eef2ff" stroke="#6366f1"/>
+        <text x="276" y="${by + 20}" fill="#312e81" font-family="sans-serif" font-size="11" font-weight="bold">${b.label.replace(/[<>&]/g, '')}</text>
         ${leavesXml}`;
       })
       .join('\n');
 
-    const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${svgHeight}" style="background:#0f172a">
+    const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${svgHeight}" style="background:#f8fafc">
       <rect x="20" y="${svgHeight / 2 - 22}" width="190" height="44" rx="10" fill="#4f46e5"/>
       <text x="32" y="${svgHeight / 2 + 4}" fill="#ffffff" font-family="sans-serif" font-size="12" font-weight="bold">${mindMap.label.replace(/[<>&]/g, '')}</text>
       ${branchXml}
@@ -190,9 +190,9 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   };
 
   return (
-    <aside className="w-80 lg:w-96 h-full bg-slate-900 border-l border-slate-800 flex flex-col shrink-0 z-20">
+    <aside className="w-80 lg:w-96 h-full bg-app-panel border-l border-app-border flex flex-col shrink-0 z-20">
       {/* Right Drawer Top Tabs + Close */}
-      <div className="flex items-center justify-between px-3 py-2 bg-slate-950 border-b border-slate-800">
+      <div className="flex items-center justify-between px-3 py-2 bg-app-topbar border-b border-app-border">
         <div className="flex items-center gap-1">
           {[
             { id: 'ai' as const, icon: <Bot className="w-3.5 h-3.5" />, title: 'IA' },
@@ -207,8 +207,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               key={btn.id}
               type="button"
               onClick={() => setPanel(btn.id)}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
-                panel === btn.id ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                panel === btn.id ? 'bg-indigo-600 text-white shadow-2xs' : 'text-app-sec hover:bg-app-hover hover:text-app-text'
               }`}
             >
               {btn.icon}
@@ -219,7 +219,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <button
           type="button"
           onClick={() => setPanel('none')}
-          className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+          className="p-1 text-app-muted hover:text-app-text rounded hover:bg-app-hover"
         >
           <X className="w-4 h-4" />
         </button>
@@ -231,29 +231,29 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       {/* PANEL 1: AI DOCUMENT INTELLIGENCE + BYOM */}
       {panel === 'ai' && (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="p-3 border-b border-slate-800 bg-slate-900/80 space-y-2">
+          <div className="p-3 border-b border-app-border bg-app-panel space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-300">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-600">
                 <Sparkles className="w-4 h-4" />
                 <span>Inteligencia Documental Híbrida</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAiSettings((s) => !s)}
-                className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-app-card hover:bg-app-hover border border-app-border text-app-sec font-medium"
               >
                 <Settings2 className="w-3 h-3" /> BYOM
               </button>
             </div>
 
             {showAiSettings && (
-              <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-app-card border border-app-border space-y-2 text-xs">
                 <label className="block">
-                  <span className="text-[10px] text-slate-400 uppercase">Motor IA</span>
+                  <span className="text-[10px] text-app-muted uppercase font-semibold">Motor IA</span>
                   <select
                     value={aiConfig.provider}
                     onChange={(e) => setAiConfig((c) => ({ ...c, provider: e.target.value as AiConfig['provider'] }))}
-                    className="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"
+                    className="w-full mt-0.5 bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
                   >
                     <option value="local-heuristic">100% Local Offline (Sin API Key)</option>
                     <option value="ollama">Ollama Local (http://localhost:11434)</option>
@@ -274,7 +274,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                             ? 'Modelo (ej. gemini-2.5-flash)'
                             : 'Modelo (ej. gpt-4o-mini)'
                       }
-                      className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"
+                      className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
                     />
                     {aiConfig.provider !== 'ollama' && (
                       <input
@@ -282,7 +282,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                         value={aiConfig.apiKey}
                         onChange={(e) => setAiConfig((c) => ({ ...c, apiKey: e.target.value }))}
                         placeholder="API Key (guardada solo en memoria)"
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"
+                        className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
                       />
                     )}
                     {(aiConfig.provider === 'ollama' || aiConfig.provider === 'openai') && (
@@ -295,7 +295,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                             ? 'http://localhost:11434/api/chat'
                             : 'https://api.openai.com/v1/chat/completions'
                         }
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"
+                        className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
                       />
                     )}
                   </>
@@ -303,7 +303,6 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               </div>
             )}
 
-            {/* Quick Action Prompts */}
             <div className="flex flex-wrap gap-1.5">
               {[
                 { label: 'Resumen Ejecutivo', q: 'Dame un resumen ejecutivo del documento' },
@@ -314,7 +313,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   key={chip.label}
                   type="button"
                   onClick={() => sendQuestion(chip.q)}
-                  className="text-[11px] px-2 py-1 rounded-full bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-500/30"
+                  className="text-[11px] px-2.5 py-1 rounded-full bg-indigo-500/12 hover:bg-indigo-500/20 text-indigo-600 font-medium border border-indigo-500/25"
                 >
                   {chip.label}
                 </button>
@@ -322,42 +321,40 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             </div>
           </div>
 
-          {/* Instant Metrics Strip */}
-          <div className="grid grid-cols-3 gap-1.5 p-2.5 bg-slate-950/60 border-b border-slate-800 text-center">
-            <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-xs font-bold text-white">{insights.wordCount}</div>
-              <div className="text-[10px] text-slate-400">Palabras</div>
+          <div className="grid grid-cols-3 gap-1.5 p-2.5 bg-app-topbar border-b border-app-border text-center">
+            <div className="p-1.5 rounded-lg bg-app-panel border border-app-border">
+              <div className="text-xs font-bold text-app-text">{insights.wordCount}</div>
+              <div className="text-[10px] text-app-muted">Palabras</div>
             </div>
-            <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-xs font-bold text-amber-400">{insights.riskFindings.length}</div>
-              <div className="text-[10px] text-slate-400">Alertas Legales</div>
+            <div className="p-1.5 rounded-lg bg-app-panel border border-app-border">
+              <div className="text-xs font-bold text-amber-600">{insights.riskFindings.length}</div>
+              <div className="text-[10px] text-app-muted">Alertas Legales</div>
             </div>
-            <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-xs font-bold text-rose-400">{insights.piiCount}</div>
-              <div className="text-[10px] text-slate-400">Datos PII</div>
+            <div className="p-1.5 rounded-lg bg-app-panel border border-app-border">
+              <div className="text-xs font-bold text-rose-600">{insights.piiCount}</div>
+              <div className="text-[10px] text-app-muted">Datos PII</div>
             </div>
           </div>
 
-          {/* Chat Messages */}
           <div className="flex-1 overflow-y-auto p-3 space-y-3">
             {messages.map((m) => (
               <div
                 key={m.id}
-                className={`p-2.5 rounded-xl text-xs whitespace-pre-line leading-relaxed ${
+                className={`p-3 rounded-2xl text-xs whitespace-pre-line leading-relaxed ${
                   m.role === 'user'
-                    ? 'bg-indigo-600 text-white ml-6'
-                    : 'bg-slate-950 border border-slate-800 text-slate-200 mr-2'
+                    ? 'bg-indigo-600 text-white ml-6 shadow-2xs'
+                    : 'bg-app-card border border-app-border text-app-text mr-2'
                 }`}
               >
                 <div>{m.content}</div>
                 {m.citations && m.citations.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t border-slate-800">
+                  <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t border-app-border">
                     {m.citations.map((pg) => (
                       <button
                         key={pg}
                         type="button"
                         onClick={() => onJumpToPage(pg - 1)}
-                        className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 font-mono text-[10px]"
+                        className="px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-600 font-semibold font-mono text-[10px]"
                       >
                         Ir a Pág. {pg}
                       </button>
@@ -367,28 +364,29 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               </div>
             ))}
             {isAiLoading && (
-              <div className="text-xs text-violet-300 animate-pulse px-2">Analizando estructura documental...</div>
+              <div className="text-xs text-indigo-600 font-medium animate-pulse px-2">
+                Analizando estructura documental...
+              </div>
             )}
           </div>
 
-          {/* Input Box */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               sendQuestion(chatInput);
             }}
-            className="p-2.5 border-t border-slate-800 bg-slate-950 flex items-center gap-1.5"
+            className="p-2.5 border-t border-app-border bg-app-topbar flex items-center gap-1.5"
           >
             <input
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               placeholder="Pregunta sobre cláusulas, cifras, PII..."
-              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+              className="flex-1 bg-app-panel border border-app-border rounded-xl px-3 py-1.5 text-xs text-app-text placeholder:text-app-muted focus:outline-none focus:border-indigo-500"
             />
             <button
               type="submit"
-              className="p-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white"
+              className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-2xs"
               title="Enviar consulta"
             >
               <Send className="w-3.5 h-3.5" />
@@ -402,51 +400,49 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <div className="flex-1 flex flex-col min-h-0 p-3 space-y-3 overflow-y-auto">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-xs font-bold text-white">Grafo & Mapa Mental del PDF</h3>
-              <p className="text-[11px] text-slate-400">Haz clic en cualquier nodo para saltar a su sección.</p>
+              <h3 className="text-xs font-bold text-app-text">Grafo & Mapa Mental del PDF</h3>
+              <p className="text-[11px] text-app-muted">Haz clic en cualquier nodo para saltar a su sección.</p>
             </div>
             <button
               type="button"
               onClick={exportMindMapSvg}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold"
             >
               <Download className="w-3 h-3" /> SVG
             </button>
           </div>
 
-          {/* Root Node */}
-          <div className="p-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-bold text-xs shadow">
+          <div className="p-3 rounded-xl bg-gradient-to-r from-indigo-600 to-teal-600 text-white font-bold text-xs shadow-xs">
             {mindMap.label}
           </div>
 
-          {/* Branches */}
           <div className="space-y-2.5 pl-3 border-l-2 border-indigo-500/40">
             {mindMap.children.map((branch) => (
               <div key={branch.id} className="space-y-1.5">
                 <button
                   type="button"
                   onClick={() => onJumpToPage(branch.pageIndex)}
-                  className="w-full text-left p-2 rounded-lg bg-slate-950 border border-slate-800 hover:border-indigo-500 transition-colors flex items-center justify-between gap-2"
+                  className="w-full text-left p-2.5 rounded-xl bg-app-card border border-app-border hover:border-indigo-500 transition-colors flex items-center justify-between gap-2"
                 >
-                  <span className="text-xs font-semibold text-slate-200 truncate">{branch.label}</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 shrink-0">
+                  <span className="text-xs font-semibold text-app-text truncate">{branch.label}</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 font-bold shrink-0">
                     P.{branch.pageIndex + 1}
                   </span>
                 </button>
 
                 {branch.children.length > 0 && (
-                  <div className="pl-3 space-y-1 border-l border-slate-700">
+                  <div className="pl-3 space-y-1 border-l border-app-borderstrong">
                     {branch.children.map((leaf) => (
                       <button
                         key={leaf.id}
                         type="button"
                         onClick={() => onJumpToPage(leaf.pageIndex)}
-                        className={`w-full text-left px-2.5 py-1 rounded text-[11px] flex items-center gap-1.5 ${
+                        className={`w-full text-left px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1.5 ${
                           leaf.category === 'risk'
-                            ? 'bg-rose-500/10 text-rose-300 border border-rose-500/25'
+                            ? 'bg-rose-500/12 text-rose-600 border border-rose-500/25'
                             : leaf.category === 'table'
-                              ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25'
-                              : 'bg-amber-500/10 text-amber-300 border border-amber-500/25'
+                              ? 'bg-emerald-500/12 text-emerald-700 border border-emerald-500/25'
+                              : 'bg-amber-500/12 text-amber-700 border border-amber-500/25'
                         }`}
                       >
                         <span className="truncate">{leaf.label}</span>
@@ -465,20 +461,20 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <div className="flex-1 flex flex-col min-h-0 p-3 space-y-3 overflow-y-auto">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-xs font-bold text-white">Extractor de Tablas & Gráficos</h3>
-              <p className="text-[11px] text-slate-400">Edita celdas en vivo antes de exportar a Excel.</p>
+              <h3 className="text-xs font-bold text-app-text">Extractor de Tablas & Gráficos</h3>
+              <p className="text-[11px] text-app-muted">Edita celdas en vivo antes de exportar a Excel.</p>
             </div>
             <button
               type="button"
               onClick={() => onExportExcel(tab.extractedTables)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" /> .XLSX
             </button>
           </div>
 
           {tab.extractedTables.length === 0 ? (
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 space-y-2">
+            <div className="p-4 rounded-xl bg-app-card border border-app-border text-xs text-app-sec space-y-2">
               <p>No se detectaron tablas multicolumna automáticas en las páginas actuales.</p>
               <button
                 type="button"
@@ -496,7 +492,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                     },
                   ])
                 }
-                className="px-3 py-1.5 rounded bg-indigo-600 text-white font-medium"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold"
               >
                 + Crear Hoja Vinculada
               </button>
@@ -506,7 +502,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               <select
                 value={selectedTableIdx}
                 onChange={(e) => setSelectedTableIdx(Number(e.target.value))}
-                className="w-full text-xs bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200"
+                className="w-full text-xs bg-app-card border border-app-border rounded-lg px-2.5 py-1.5 text-app-text"
               >
                 {tab.extractedTables.map((t, i) => (
                   <option key={t.id} value={i}>
@@ -517,13 +513,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
               {activeTable && (
                 <>
-                  {/* Editable Data Grid */}
-                  <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950">
+                  <div className="overflow-x-auto rounded-xl border border-app-border bg-app-panel">
                     <table className="w-full text-[11px] border-collapse">
                       <thead>
-                        <tr className="bg-slate-800 text-slate-200">
+                        <tr className="bg-app-topbar text-app-text">
                           {activeTable.headers.map((h, cIdx) => (
-                            <th key={cIdx} className="p-1.5 border border-slate-700 font-semibold text-left">
+                            <th key={cIdx} className="p-1.5 border border-app-border font-bold text-left">
                               {h}
                             </th>
                           ))}
@@ -531,9 +526,9 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       </thead>
                       <tbody>
                         {activeTable.rows.map((row, rIdx) => (
-                          <tr key={rIdx} className="border-b border-slate-800/80">
+                          <tr key={rIdx} className="border-b border-app-border">
                             {row.map((cell, cIdx) => (
-                              <td key={cIdx} className="p-0.5 border border-slate-800">
+                              <td key={cIdx} className="p-0.5 border border-app-border">
                                 <input
                                   type="text"
                                   value={cell}
@@ -547,7 +542,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                                     });
                                     onUpdateTables(nextTables);
                                   }}
-                                  className="w-full bg-transparent px-1 py-0.5 text-slate-200 focus:bg-slate-900 focus:outline-none font-mono"
+                                  className="w-full bg-transparent px-1 py-0.5 text-app-text focus:bg-app-card focus:outline-none font-mono"
                                 />
                               </td>
                             ))}
@@ -557,16 +552,15 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                     </table>
                   </div>
 
-                  {/* Interactive Live Bar Chart Builder */}
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                  <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-indigo-300 flex items-center gap-1">
+                      <span className="text-xs font-bold text-indigo-600 flex items-center gap-1">
                         <BarChart3 className="w-3.5 h-3.5" /> Gráfico en Vivo
                       </span>
                       <select
                         value={chartColIdx}
                         onChange={(e) => setChartColIdx(Number(e.target.value))}
-                        className="text-[11px] bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-200"
+                        className="text-[11px] bg-app-panel border border-app-border rounded px-1.5 py-0.5 text-app-text"
                       >
                         {activeTable.headers.map((h, idx) =>
                           idx === 0 ? null : (
@@ -591,13 +585,13 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                           {parsed.map((d, idx) => (
                             <div key={idx} className="space-y-0.5">
                               <div className="flex justify-between text-[10px] font-mono">
-                                <span className="text-slate-300">{d.label}</span>
-                                <span className="text-emerald-400 font-semibold">{d.val.toLocaleString('es-ES')}</span>
+                                <span className="text-app-sec font-medium">{d.label}</span>
+                                <span className="text-teal-600 font-bold">{d.val.toLocaleString('es-ES')}</span>
                               </div>
-                              <div className="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden">
+                              <div className="w-full h-2.5 bg-app-panel border border-app-border rounded-full overflow-hidden">
                                 <div
                                   style={{ width: `${Math.min(100, (d.val / maxVal) * 100)}%` }}
-                                  className="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 rounded-full transition-all"
+                                  className="h-full bg-gradient-to-r from-indigo-500 to-teal-500 rounded-full transition-all"
                                 />
                               </div>
                             </div>
@@ -616,17 +610,16 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       {/* PANEL 4: SECURITY, PII AUTO-REDACT, METADATA SANITIZER & CRYPTO SEAL */}
       {panel === 'security' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-4">
-          {/* PII Auto-Redaction Box */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+          <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+              <span className="text-xs font-bold text-rose-600 flex items-center gap-1.5">
                 <ShieldAlert className="w-4 h-4" /> Escáner Inteligente PII ({piiList.length})
               </span>
               {piiList.length > 0 && (
                 <button
                   type="button"
                   onClick={() => onAddObjects(piiDetectionsToRedactionObjects(piiList, false))}
-                  className="text-[11px] px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-medium"
+                  className="text-[11px] px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold"
                 >
                   Marcar Todos
                 </button>
@@ -634,20 +627,20 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             </div>
 
             {piiList.length === 0 ? (
-              <p className="text-[11px] text-slate-400">No se detectaron NIF, IBAN, tarjetas o teléfonos expuestos.</p>
+              <p className="text-[11px] text-app-muted">No se detectaron NIF, IBAN, tarjetas o teléfonos expuestos.</p>
             ) : (
               <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
                 {piiList.map((item) => (
                   <div
                     key={item.id}
                     onClick={() => onJumpToPage(item.pageIndex)}
-                    className="flex items-center justify-between px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-[11px] cursor-pointer"
+                    className="flex items-center justify-between px-2 py-1 rounded-lg bg-app-panel hover:bg-app-hover border border-app-border text-[11px] cursor-pointer"
                   >
                     <div className="truncate">
-                      <span className="font-bold text-rose-300 mr-1.5">[{item.category}]</span>
-                      <span className="font-mono text-slate-300">{item.matchedValue}</span>
+                      <span className="font-bold text-rose-600 mr-1.5">[{item.category}]</span>
+                      <span className="font-mono text-app-text">{item.matchedValue}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">P.{item.pageIndex + 1}</span>
+                    <span className="text-[10px] font-mono text-app-muted shrink-0">P.{item.pageIndex + 1}</span>
                   </div>
                 ))}
               </div>
@@ -656,15 +649,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             <button
               type="button"
               onClick={onApplyAllRedactions}
-              className="w-full py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-xs font-semibold"
+              className="w-full py-1.5 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-rose-600 text-xs font-semibold"
             >
               Aplicar Censura Irreversible (Quemado Pixel)
             </button>
           </div>
 
-          {/* WebCrypto ECDSA P-256 + SHA-256 Seal */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
+          <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-teal-600">
               <KeyRound className="w-4 h-4" />
               <span>Sello Criptográfico ECDSA P-256 + SHA-256</span>
             </div>
@@ -673,14 +665,14 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               value={signerName}
               onChange={(e) => setSignerName(e.target.value)}
               placeholder="Nombre del Firmante"
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200"
+              className="w-full bg-app-panel border border-app-border rounded-lg px-2.5 py-1.5 text-xs text-app-text"
             />
             <input
               type="text"
               value={signerRole}
               onChange={(e) => setSignerRole(e.target.value)}
               placeholder="Cargo / Entidad"
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200"
+              className="w-full bg-app-panel border border-app-border rounded-lg px-2.5 py-1.5 text-xs text-app-text"
             />
             <button
               type="button"
@@ -694,8 +686,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             </button>
 
             {tab.cryptoSeal && (
-              <div className="p-2 rounded bg-emerald-950/40 border border-emerald-500/30 text-[10px] font-mono text-emerald-200 space-y-1">
-                <div className="font-sans font-bold text-emerald-300 flex items-center gap-1">
+              <div className="p-2.5 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-mono text-app-text space-y-1">
+                <div className="font-sans font-bold text-emerald-600 flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" /> Documento Sellado Localmente
                 </div>
                 <div className="truncate">SHA-256: {tab.cryptoSeal.sha256Hash}</div>
@@ -708,7 +700,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                       `${tab.name.replace(/\.pdf$/i, '')}_certificado_sha256.json`
                     )
                   }
-                  className="mt-1 underline text-emerald-300 hover:text-white font-sans"
+                  className="mt-1 underline text-emerald-700 font-semibold font-sans"
                 >
                   Descargar Certificado Criptográfico (.json)
                 </button>
@@ -716,14 +708,13 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             )}
           </div>
 
-          {/* Metadata Inspector & Sanitizer */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+          <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-200">Metadatos Internos PDF</span>
+              <span className="text-xs font-bold text-app-text">Metadatos Internos PDF</span>
               <button
                 type="button"
                 onClick={onSanitizeMetadata}
-                className="text-[11px] text-amber-400 hover:underline"
+                className="text-[11px] font-semibold text-amber-600 hover:underline"
               >
                 Limpiar Todo
               </button>
@@ -735,7 +726,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                 value={tab.metadata[field]}
                 onChange={(e) => onUpdateMetadata({ ...tab.metadata, [field]: e.target.value })}
                 placeholder={`Metadato: ${field}`}
-                className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-xs text-slate-200"
+                className="w-full bg-app-panel border border-app-border rounded-lg px-2 py-1 text-xs text-app-text"
               />
             ))}
           </div>
@@ -746,30 +737,30 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       {panel === 'pipelines' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           <div>
-            <h3 className="text-xs font-bold text-white">Macro-Pipelines Documentales</h3>
-            <p className="text-[11px] text-slate-400">
+            <h3 className="text-xs font-bold text-app-text">Macro-Pipelines Documentales</h3>
+            <p className="text-[11px] text-app-muted">
               Automatiza flujos legales y de seguridad complejos en un solo clic.
             </p>
           </div>
 
           {MACRO_PIPELINES.map((pipe) => (
-            <div key={pipe.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+            <div key={pipe.id} className="p-3 rounded-xl bg-app-card border border-app-border space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 font-bold">
                   {pipe.badge}
                 </span>
                 {ranPipelines[pipe.id] && (
-                  <span className="text-[10px] text-emerald-400 flex items-center gap-1 font-medium">
+                  <span className="text-[10px] text-emerald-600 flex items-center gap-1 font-bold">
                     <CheckCircle2 className="w-3 h-3" /> Ejecutado
                   </span>
                 )}
               </div>
-              <h4 className="text-xs font-bold text-white">{pipe.name}</h4>
-              <p className="text-[11px] text-slate-400 leading-relaxed">{pipe.description}</p>
-              <ul className="space-y-1 text-[11px] text-slate-300">
+              <h4 className="text-xs font-bold text-app-text">{pipe.name}</h4>
+              <p className="text-[11px] text-app-sec leading-relaxed">{pipe.description}</p>
+              <ul className="space-y-1 text-[11px] text-app-sec">
                 {pipe.steps.map((st, idx) => (
                   <li key={idx} className="flex items-start gap-1.5">
-                    <span className="text-indigo-400 font-mono">{idx + 1}.</span>
+                    <span className="text-indigo-600 font-bold font-mono">{idx + 1}.</span>
                     <span>{st}</span>
                   </li>
                 ))}
@@ -792,19 +783,19 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       {/* PANEL 6: SELECTED OBJECT PROPERTIES */}
       {panel === 'properties' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          <h3 className="text-xs font-bold text-white">Propiedades del Elemento</h3>
+          <h3 className="text-xs font-bold text-app-text">Propiedades del Elemento</h3>
           {!selectedObject ? (
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-app-muted">
               Selecciona cualquier anotación, sello, firma, campo de formulario o medición sobre la página para ajustar sus propiedades.
             </p>
           ) : (
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="uppercase font-mono text-indigo-300 font-bold">{selectedObject.kind}</span>
+                <span className="uppercase font-mono text-indigo-600 font-bold">{selectedObject.kind}</span>
                 <button
                   type="button"
                   onClick={() => onDeleteObject(selectedObject.id)}
-                  className="flex items-center gap-1 text-rose-400 hover:text-rose-300"
+                  className="flex items-center gap-1 text-rose-600 font-semibold hover:underline"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Eliminar
                 </button>
@@ -812,40 +803,40 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
 
               {selectedObject.text !== undefined && (
                 <label className="block space-y-1">
-                  <span className="text-slate-400">Contenido / Texto</span>
+                  <span className="text-app-sec font-medium">Contenido / Texto</span>
                   <textarea
                     rows={3}
                     value={selectedObject.text}
                     onChange={(e) => onUpdateObject(selectedObject.id, { text: e.target.value })}
-                    className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+                    className="w-full bg-app-panel border border-app-border rounded-lg p-2 text-app-text"
                   />
                 </label>
               )}
 
               <label className="block space-y-1">
-                <span className="text-slate-400">Color Principal</span>
+                <span className="text-app-sec font-medium">Color Principal</span>
                 <input
                   type="color"
                   value={selectedObject.color}
                   onChange={(e) => onUpdateObject(selectedObject.id, { color: e.target.value })}
-                  className="w-full h-8 bg-slate-900 border border-slate-700 rounded cursor-pointer"
+                  className="w-full h-8 bg-app-panel border border-app-border rounded-lg cursor-pointer"
                 />
               </label>
 
               {selectedObject.kind === 'form-field' && (
                 <>
                   <label className="block space-y-1">
-                    <span className="text-slate-400">Nombre Técnico del Campo AcroForm</span>
+                    <span className="text-app-sec font-medium">Nombre Técnico del Campo AcroForm</span>
                     <input
                       type="text"
                       value={selectedObject.fieldName || ''}
                       onChange={(e) => onUpdateObject(selectedObject.id, { fieldName: e.target.value })}
-                      className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 font-mono"
+                      className="w-full bg-app-panel border border-app-border rounded-lg px-2 py-1 text-app-text font-mono"
                     />
                   </label>
                   {selectedObject.fieldType === 'dropdown' && (
                     <label className="block space-y-1">
-                      <span className="text-slate-400">Opciones (separadas por coma)</span>
+                      <span className="text-app-sec font-medium">Opciones (separadas por coma)</span>
                       <input
                         type="text"
                         value={(selectedObject.fieldOptions || []).join(', ')}
@@ -854,7 +845,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                             fieldOptions: e.target.value.split(',').map((s) => s.trim()),
                           })
                         }
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"
+                        className="w-full bg-app-panel border border-app-border rounded-lg px-2 py-1 text-app-text"
                       />
                     </label>
                   )}
@@ -864,8 +855,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           )}
 
           {insights.riskFindings.length > 0 && (
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
-              <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+            <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 space-y-1.5">
+              <div className="text-xs font-bold text-amber-700 flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" /> Cláusulas Relevantes Detectadas
               </div>
               {insights.riskFindings.slice(0, 3).map((rf) => (
@@ -873,7 +864,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
                   key={rf.id}
                   type="button"
                   onClick={() => onJumpToPage(rf.pageNumber - 1)}
-                  className="w-full text-left text-[11px] text-slate-300 hover:text-white truncate block"
+                  className="w-full text-left text-[11px] text-app-sec hover:text-app-text truncate block"
                 >
                   • [Pág. {rf.pageNumber}] {rf.category}
                 </button>

@@ -3,6 +3,61 @@
 @tailwind utilities;
 
 @layer base {
+  /* Default Theme: Claro Zafiro (Bright, airy, restful cool-pearl & sapphire) */
+  :root,
+  [data-theme='daylight'] {
+    --ui-canvas: 236 242 250;       /* #ecf2fa - Soft sky-pearl backdrop behind PDF pages */
+    --ui-topbar: 244 247 253;       /* #f4f7fd - Subtle top tab strip */
+    --ui-panel: 255 255 255;        /* #ffffff - Crisp clean Ribbon & Sidebars */
+    --ui-card: 247 250 254;         /* #f7fafe - Elevated cards & inputs */
+    --ui-hover: 235 241 251;        /* #ebf1fb - Gentle hover highlight */
+    --ui-border: 216 226 240;       /* #d8e2f0 - Soft refined borders */
+    --ui-border-strong: 190 205 227;/* #becde3 */
+    --ui-text: 23 37 64;            /* #172540 - Deep navy-slate ink (softer than pure black) */
+    --ui-text-sec: 71 89 122;       /* #47597a - Pleasant medium slate */
+    --ui-text-muted: 116 134 166;   /* #7486a6 - Muted labels */
+    --ui-accent: 79 70 229;         /* #4f46e5 - Royal Indigo */
+    --ui-accent-soft: 238 242 255;  /* #eef2ff */
+    --ui-scroll-track: rgba(226, 234, 246, 0.7);
+    --ui-scroll-thumb: rgba(148, 166, 196, 0.65);
+  }
+
+  /* Theme 2: Crema Cálido (Warm paper comfort, low blue light for long sessions) */
+  [data-theme='sand'] {
+    --ui-canvas: 241 236 226;       /* #f1ece2 - Warm linen backdrop */
+    --ui-topbar: 247 243 235;       /* #f7f3eb */
+    --ui-panel: 253 251 247;        /* #fdfbf7 - Soft ivory surface */
+    --ui-card: 246 242 233;         /* #f6f2e9 */
+    --ui-hover: 237 231 218;        /* #ede7da */
+    --ui-border: 222 214 198;       /* #ded6c6 */
+    --ui-border-strong: 199 189 169;/* #c7bda9 */
+    --ui-text: 41 37 36;            /* #292524 - Warm espresso-charcoal */
+    --ui-text-sec: 87 83 78;        /* #57534e */
+    --ui-text-muted: 133 127 118;   /* #857f76 */
+    --ui-accent: 13 148 136;        /* #0d9488 - Botanical Teal */
+    --ui-accent-soft: 230 247 245;
+    --ui-scroll-track: rgba(235, 229, 216, 0.7);
+    --ui-scroll-thumb: rgba(168, 159, 142, 0.65);
+  }
+
+  /* Theme 3: Oscuro Nórdico Suave (Restful ocean-slate twilight — never pitch black!) */
+  [data-theme='twilight'] {
+    --ui-canvas: 29 38 59;          /* #1d263b - Soft Nordic ocean-slate */
+    --ui-topbar: 24 32 50;          /* #182032 - Gentle twilight header */
+    --ui-panel: 35 46 70;           /* #232e46 - Pleasant blue-slate Ribbon & Sidebars */
+    --ui-card: 43 56 84;            /* #2b3854 - Luminous slate cards & inputs */
+    --ui-hover: 53 68 101;          /* #354465 */
+    --ui-border: 62 79 115;         /* #3e4f73 */
+    --ui-border-strong: 82 103 145; /* #526791 */
+    --ui-text: 241 245 252;         /* #f1f5fc */
+    --ui-text-sec: 196 208 230;     /* #c4d0e6 */
+    --ui-text-muted: 146 163 194;   /* #92a3c2 */
+    --ui-accent: 99 102 241;        /* #6366f1 */
+    --ui-accent-soft: 49 58 99;
+    --ui-scroll-track: rgba(29, 38, 59, 0.7);
+    --ui-scroll-thumb: rgba(110, 130, 170, 0.55);
+  }
+
   * {
     box-sizing: border-box;
   }
@@ -10,6 +65,9 @@
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     user-select: none;
+    background-color: rgb(var(--ui-canvas));
+    color: rgb(var(--ui-text));
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 }
 
@@ -20,48 +78,48 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--ui-scroll-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.45);
+  background: var(--ui-scroll-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.7);
+  background: rgba(99, 102, 241, 0.65);
 }
 
-/* Smart PDF Reading Filters (Beyond Foxit & Adobe) */
+/* Smart PDF Reading Filters */
 .pdf-filter-normal {
   filter: none;
 }
 
 .pdf-filter-dark {
-  filter: invert(0.92) hue-rotate(180deg) contrast(1.05);
+  filter: invert(0.9) hue-rotate(180deg) contrast(1.04);
 }
 
 .pdf-filter-sepia {
-  filter: sepia(0.38) brightness(0.97) contrast(0.96);
+  filter: sepia(0.35) brightness(0.98) contrast(0.96);
 }
 
 .pdf-filter-eink {
-  filter: grayscale(1) contrast(1.35) brightness(0.98);
+  filter: grayscale(1) contrast(1.3) brightness(0.99);
 }
 
 .pdf-filter-blueprint {
-  filter: invert(0.9) sepia(1) hue-rotate(185deg) saturate(3.2) contrast(1.1);
+  filter: invert(0.88) sepia(1) hue-rotate(185deg) saturate(3) contrast(1.08);
 }
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.6);
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.55);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(99, 102, 241, 0);
+    box-shadow: 0 0 0 8px rgba(79, 70, 229, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
   }
 }
 

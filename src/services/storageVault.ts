@@ -1,9 +1,10 @@
-import { DocumentTab } from '../types/pdf';
+import { DocumentTab, RecentDocEntry } from '../types/pdf';
 
 const DB_NAME = 'wicer_pdf_vault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_TABS = 'workspace_tabs';
 const STORE_META = 'workspace_meta';
+const STORE_RECENTS = 'recent_documents';
 
 function openVaultDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,6 +16,9 @@ function openVaultDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORE_RECENTS)) {
+        db.createObjectStore(STORE_RECENTS, { keyPath: 'name' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -28,7 +32,10 @@ export interface VaultSummaryInfo {
   lastSavedAt: string | null;
 }
 
-export async function saveWorkspaceToIndexedDb(tabs: DocumentTab[], activeTabId: string): Promise<VaultSummaryInfo> {
+export async function saveWorkspaceToIndexedDb(
+  tabs: DocumentTab[],
+  activeTabId: string // can be 'home' or a tab id
+): Promise<VaultSummaryInfo> {
   const db = await openVaultDb();
   const nowIso = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -41,7 +48,6 @@ export async function saveWorkspaceToIndexedDb(tabs: DocumentTab[], activeTabId:
     let totalBytes = 0;
     for (const tab of tabs) {
       totalBytes += tab.pdfBytes.byteLength;
-      // Store compact history (latest 8 snapshots) to keep IndexedDB nimble
       const compactTab: DocumentTab = {
         ...tab,
         history: tab.history.slice(-8),
@@ -90,21 +96,20 @@ export async function loadWorkspaceFromIndexedDb(): Promise<{
 
       tx.oncomplete = () => {
         db.close();
-        const rawTabs = (tabsReq.result || []) as DocumentTab[];
-        if (rawTabs.length === 0) {
+        const meta = metaReq.result as { activeTabId?: string; lastSavedAt?: string } | undefined;
+        if (!meta) {
           resolve(null);
           return;
         }
-        // Rehydrate Uint8Array cleanly in case structured clone returned ArrayBuffer/Uint8Array view
+        const rawTabs = (tabsReq.result || []) as DocumentTab[];
         const hydrated = rawTabs.map((t) => ({
           ...t,
           pdfBytes: new Uint8Array(t.pdfBytes),
         }));
-        const meta = metaReq.result as { activeTabId?: string; lastSavedAt?: string } | undefined;
         resolve({
           tabs: hydrated,
-          activeTabId: meta?.activeTabId || hydrated[0].id,
-          lastSavedAt: meta?.lastSavedAt || null,
+          activeTabId: meta.activeTabId || (hydrated[0]?.id ?? 'home'),
+          lastSavedAt: meta.lastSavedAt || null,
         });
       };
       tx.onerror = () => {
@@ -117,12 +122,78 @@ export async function loadWorkspaceFromIndexedDb(): Promise<{
   }
 }
 
+export async function saveRecentDocumentEntry(entry: RecentDocEntry): Promise<void> {
+  try {
+    const db = await openVaultDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_RECENTS], 'readwrite');
+      const store = tx.objectStore(STORE_RECENTS);
+      store.put(entry);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // Ignore storage limits silently
+  }
+}
+
+export async function loadRecentDocuments(): Promise<RecentDocEntry[]> {
+  try {
+    const db = await openVaultDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_RECENTS], 'readonly');
+      const req = tx.objectStore(STORE_RECENTS).getAll();
+      tx.oncomplete = () => {
+        db.close();
+        const list = ((req.result || []) as RecentDocEntry[]).map((r) => ({
+          ...r,
+          pdfBytes: new Uint8Array(r.pdfBytes),
+        }));
+        resolve(list.slice(-8).reverse());
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function removeRecentDocumentEntry(name: string): Promise<void> {
+  try {
+    const db = await openVaultDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_RECENTS], 'readwrite');
+      tx.objectStore(STORE_RECENTS).delete(name);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 export async function clearWorkspaceIndexedDb(): Promise<void> {
   const db = await openVaultDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction([STORE_TABS, STORE_META], 'readwrite');
+    const tx = db.transaction([STORE_TABS, STORE_META, STORE_RECENTS], 'readwrite');
     tx.objectStore(STORE_TABS).clear();
     tx.objectStore(STORE_META).clear();
+    tx.objectStore(STORE_RECENTS).clear();
     tx.oncomplete = () => {
       db.close();
       resolve();

@@ -86,9 +86,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const uniqueLayers = Array.from(new Set(tab.objects.map((o) => o.layerName || 'General')));
 
   return (
-    <aside className="flex h-full bg-slate-900 border-r border-slate-800 shrink-0 z-20">
+    <aside className="flex h-full bg-app-panel border-r border-app-border shrink-0 z-20">
       {/* Vertical Rail */}
-      <div className="w-11 flex flex-col items-center py-2 gap-2 bg-slate-950 border-r border-slate-800/80">
+      <div className="w-11 flex flex-col items-center py-2 gap-2 bg-app-topbar border-r border-app-border">
         {navItems.map((item) => {
           const active = panel === item.id;
           return (
@@ -98,12 +98,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               onClick={() => setPanel(active ? 'none' : item.id)}
               title={item.title}
               className={`relative p-2 rounded-lg transition-colors ${
-                active ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                active ? 'bg-indigo-600 text-white shadow-2xs' : 'text-app-sec hover:bg-app-hover hover:text-app-text'
               }`}
             >
               {item.icon}
               {item.count !== undefined && item.count > 0 && (
-                <span className="absolute -top-1 -right-1 text-[9px] font-bold px-1 rounded-full bg-slate-800 text-indigo-300 border border-slate-700">
+                <span className="absolute -top-1 -right-1 text-[9px] font-bold px-1 rounded-full bg-app-panel text-indigo-600 border border-app-border">
                   {item.count}
                 </span>
               )}
@@ -114,11 +114,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
       {/* Expanded Content Drawer */}
       {panel !== 'none' && (
-        <div className="w-64 flex flex-col h-full bg-slate-900/95">
+        <div className="w-60 flex flex-col h-full bg-app-panel">
           {panel === 'thumbnails' && (
             <>
-              <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">Páginas ({tab.pageCount})</span>
+              <div className="px-3 py-2.5 border-b border-app-border flex items-center justify-between">
+                <span className="text-xs font-bold text-app-text">Páginas ({tab.pageCount})</span>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-3">
                 {Array.from({ length: tab.pageCount }).map((_, idx) => {
@@ -127,13 +127,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     <div
                       key={idx}
                       onClick={() => onJumpToPage(idx)}
-                      className={`group p-2 rounded-lg border transition-all cursor-pointer ${
+                      className={`group p-2 rounded-xl border transition-all cursor-pointer ${
                         isCurrent
-                          ? 'bg-indigo-600/15 border-indigo-500'
-                          : 'bg-slate-950/50 border-slate-800 hover:border-slate-700'
+                          ? 'bg-indigo-500/12 border-indigo-500 shadow-2xs'
+                          : 'bg-app-card border-app-border hover:border-app-borderstrong'
                       }`}
                     >
-                      <div className="relative aspect-[1/1.414] bg-white rounded overflow-hidden mb-1.5 shadow">
+                      <div className="relative aspect-[1/1.414] bg-white rounded-md overflow-hidden mb-1.5 shadow-xs border border-black/5">
                         {thumbs[idx] ? (
                           <img src={thumbs[idx]} alt={`Pág ${idx + 1}`} className="w-full h-full object-contain" />
                         ) : (
@@ -143,16 +143,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         )}
                       </div>
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-300">Página {idx + 1}</span>
+                        <span className="font-semibold text-app-text">Página {idx + 1}</span>
                         <div
-                          className="flex items-center gap-0.5 opacity-70 group-hover:opacity-100"
+                          className="flex items-center gap-0.5 opacity-75 group-hover:opacity-100 text-app-sec"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
                             disabled={idx === 0}
                             onClick={() => onMovePage(idx, idx - 1)}
-                            className="p-1 hover:bg-slate-800 rounded disabled:opacity-25"
+                            className="p-1 hover:bg-app-hover rounded disabled:opacity-25"
                             title="Subir página"
                           >
                             <ArrowUp className="w-3 h-3" />
@@ -161,7 +161,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             type="button"
                             disabled={idx === tab.pageCount - 1}
                             onClick={() => onMovePage(idx, idx + 1)}
-                            className="p-1 hover:bg-slate-800 rounded disabled:opacity-25"
+                            className="p-1 hover:bg-app-hover rounded disabled:opacity-25"
                             title="Bajar página"
                           >
                             <ArrowDown className="w-3 h-3" />
@@ -169,7 +169,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           <button
                             type="button"
                             onClick={() => onRotatePage(idx)}
-                            className="p-1 hover:bg-slate-800 rounded"
+                            className="p-1 hover:bg-app-hover rounded"
                             title="Rotar 90°"
                           >
                             <RotateCw className="w-3 h-3" />
@@ -178,7 +178,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             <button
                               type="button"
                               onClick={() => onDeletePage(idx)}
-                              className="p-1 hover:bg-rose-500/20 text-rose-400 rounded"
+                              className="p-1 hover:bg-rose-500/15 text-rose-600 rounded"
                               title="Eliminar página"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -195,34 +195,34 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
           {panel === 'bookmarks' && (
             <>
-              <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">Marcadores</span>
+              <div className="px-3 py-2.5 border-b border-app-border flex items-center justify-between">
+                <span className="text-xs font-bold text-app-text">Marcadores</span>
                 <button
                   type="button"
                   onClick={() => {
                     const title = window.prompt('Título del nuevo marcador:', `Sección Pág. ${tab.currentPage + 1}`);
                     if (title?.trim()) onAddBookmark(title.trim(), tab.currentPage);
                   }}
-                  className="flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+                  className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
                 >
                   <Plus className="w-3.5 h-3.5" /> Añadir
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto p-2 space-y-1">
                 {tab.bookmarks.length === 0 ? (
-                  <p className="text-xs text-slate-500 p-3">No hay marcadores en este documento.</p>
+                  <p className="text-xs text-app-muted p-3">No hay marcadores en este documento.</p>
                 ) : (
                   tab.bookmarks.map((bm) => (
                     <button
                       key={bm.id}
                       type="button"
                       onClick={() => onJumpToPage(bm.pageIndex)}
-                      className={`w-full text-left px-2.5 py-2 rounded-md text-xs hover:bg-slate-800 transition-colors flex items-center justify-between gap-2 ${
-                        bm.level > 0 ? 'pl-5 text-slate-300' : 'font-semibold text-white'
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs hover:bg-app-hover transition-colors flex items-center justify-between gap-2 ${
+                        bm.level > 0 ? 'pl-5 text-app-sec' : 'font-semibold text-app-text'
                       }`}
                     >
                       <span className="truncate">{bm.title}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-indigo-300 shrink-0">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-app-card border border-app-border text-indigo-600 shrink-0">
                         P.{bm.pageIndex + 1}
                       </span>
                     </button>
@@ -234,13 +234,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
           {panel === 'comments' && (
             <>
-              <div className="px-3 py-2.5 border-b border-slate-800">
-                <span className="text-xs font-semibold text-slate-200">Hilo de Comentarios y Marcas</span>
+              <div className="px-3 py-2.5 border-b border-app-border">
+                <span className="text-xs font-bold text-app-text">Hilo de Comentarios y Marcas</span>
               </div>
               <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
                 {tab.objects.filter((o) => ['sticky-note', 'callout', 'highlight', 'stamp'].includes(o.kind)).length ===
                 0 ? (
-                  <p className="text-xs text-slate-500 p-2">
+                  <p className="text-xs text-app-muted p-2">
                     Añade notas adhesivas, resaltados o sellos desde la pestaña Comentar para colaborar.
                   </p>
                 ) : (
@@ -250,13 +250,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       <div
                         key={c.id}
                         onClick={() => onJumpToPage(c.pageIndex)}
-                        className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5 cursor-pointer hover:border-slate-700"
+                        className="p-2.5 rounded-xl bg-app-card border border-app-border space-y-1.5 cursor-pointer hover:border-app-borderstrong"
                       >
                         <div className="flex items-center justify-between text-[10px]">
-                          <span className="font-semibold text-indigo-300 uppercase">{c.kind}</span>
-                          <span className="font-mono text-slate-400">Pág. {c.pageIndex + 1}</span>
+                          <span className="font-bold text-indigo-600 uppercase">{c.kind}</span>
+                          <span className="font-mono text-app-muted">Pág. {c.pageIndex + 1}</span>
                         </div>
-                        <p className="text-xs text-slate-200">{c.text || c.stampPreset || 'Marca visual'}</p>
+                        <p className="text-xs text-app-text">{c.text || c.stampPreset || 'Marca visual'}</p>
 
                         <select
                           value={c.status || 'open'}
@@ -266,7 +266,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               status: e.target.value as PdfOverlayObject['status'],
                             })
                           }
-                          className="text-[10px] bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-300"
+                          className="text-[10px] bg-app-panel border border-app-border rounded px-1.5 py-0.5 text-app-sec"
                         >
                           <option value="open">Estado: Abierto</option>
                           <option value="accepted">Aceptado</option>
@@ -274,10 +274,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           <option value="resolved">Resuelto</option>
                         </select>
 
-                        {/* Replies */}
                         {(c.replies || []).map((rep) => (
-                          <div key={rep.id} className="pl-2 border-l-2 border-indigo-500/50 text-[11px] text-slate-300">
-                            <span className="font-semibold text-slate-400">{rep.author}: </span>
+                          <div key={rep.id} className="pl-2 border-l-2 border-indigo-500/50 text-[11px] text-app-sec">
+                            <span className="font-semibold text-app-text">{rep.author}: </span>
                             {rep.text}
                           </div>
                         ))}
@@ -288,7 +287,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             value={replyDrafts[c.id] || ''}
                             onChange={(e) => setReplyDrafts((p) => ({ ...p, [c.id]: e.target.value }))}
                             placeholder="Responder..."
-                            className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
+                            className="flex-1 bg-app-panel border border-app-border rounded px-2 py-1 text-[11px] text-app-text focus:outline-none focus:border-indigo-500"
                           />
                           <button
                             type="button"
@@ -312,16 +311,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
           {panel === 'layers' && (
             <>
-              <div className="px-3 py-2.5 border-b border-slate-800">
-                <span className="text-xs font-semibold text-slate-200">Capas OCG & Línea Temporal</span>
+              <div className="px-3 py-2.5 border-b border-app-border">
+                <span className="text-xs font-bold text-app-text">Capas OCG & Línea Temporal</span>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-4">
                 <div>
-                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-app-muted mb-2">
                     Capas de Objetos
                   </h4>
                   {uniqueLayers.length === 0 ? (
-                    <p className="text-xs text-slate-500">Sin capas de objetos activas aún.</p>
+                    <p className="text-xs text-app-muted">Sin capas de objetos activas aún.</p>
                   ) : (
                     <div className="space-y-1.5">
                       {uniqueLayers.map((ln) => {
@@ -330,15 +329,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         return (
                           <div
                             key={ln}
-                            className="flex items-center justify-between px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs"
+                            className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-app-card border border-app-border text-xs"
                           >
-                            <span className="text-slate-200">{ln}</span>
+                            <span className="text-app-text font-medium">{ln}</span>
                             <button
                               type="button"
                               onClick={() => onToggleLayerVisibility(ln)}
-                              className="text-slate-400 hover:text-white"
+                              className="text-app-sec hover:text-app-text"
                             >
-                              {allVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-rose-400" />}
+                              {allVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-rose-500" />}
                             </button>
                           </div>
                         );
@@ -348,7 +347,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
 
                 <div>
-                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1">
+                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-app-muted mb-2 flex items-center gap-1">
                     <Clock className="w-3 h-3" /> Historial Time-Travel
                   </h4>
                   <div className="space-y-1">
@@ -357,10 +356,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         key={idx}
                         type="button"
                         onClick={() => onRestoreHistoryIndex(idx)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded text-[11px] flex items-center justify-between ${
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between ${
                           idx === tab.historyIndex
-                            ? 'bg-indigo-600 text-white font-medium'
-                            : 'bg-slate-950/60 text-slate-400 hover:bg-slate-800'
+                            ? 'bg-indigo-600 text-white font-semibold'
+                            : 'bg-app-card text-app-sec hover:bg-app-hover'
                         }`}
                       >
                         <span className="truncate">{snap.label}</span>
