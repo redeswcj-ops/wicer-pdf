@@ -201,11 +201,15 @@ export const App: React.FC = () => {
   const pendingWorkflowRef = useRef<{
     ribbon: RibbonTabId;
     tool?: ToolId;
-    modal?: 'ocr' | 'signature' | 'compare';
+    modal?: ActiveModalType;
+    openEncryptModal?: boolean;
+    rightPanel?: RightPanelId;
+    autoExport?: 'word' | 'excel' | 'images';
   } | null>(null);
 
   const openPdfInputRef = useRef<HTMLInputElement | null>(null);
   const mergePdfInputRef = useRef<HTMLInputElement | null>(null);
+  const quickMergeInputRef = useRef<HTMLInputElement | null>(null);
   const imagesToPdfInputRef = useRef<HTMLInputElement | null>(null);
   const insertImageInputRef = useRef<HTMLInputElement | null>(null);
   const viewportScrollRef = useRef<HTMLDivElement | null>(null);
@@ -368,6 +372,31 @@ export const App: React.FC = () => {
           setRibbonTab(wf.ribbon);
           if (wf.tool) setActiveTool(wf.tool);
           if (wf.modal) setActiveModal(wf.modal);
+          if (wf.openEncryptModal) setEncryptModalOpen(true);
+          if (wf.rightPanel) setRightPanel(wf.rightPanel);
+          if (wf.autoExport === 'word') {
+            showToast('Convirtiendo PDF a Microsoft Word (.docx)...');
+            const blob = await exportTabToWordDocx(newTab);
+            triggerBlobDownload(blob, `${newTab.name.replace(/\.pdf$/i, '')}.docx`);
+            showToast('¡Descargado! PDF convertido a Word (.docx).');
+            return;
+          }
+          if (wf.autoExport === 'excel') {
+            const blob = exportTablesToExcelXlsx(newTab);
+            triggerBlobDownload(blob, `${newTab.name.replace(/\.pdf$/i, '')}.xlsx`);
+            showToast('¡Descargado! Tablas exportadas a Excel (.xlsx).');
+            return;
+          }
+          if (wf.autoExport === 'images') {
+            showToast('Convirtiendo páginas a imágenes PNG (.zip)...');
+            const zipBlob = await exportAllPagesAsImagesZip(
+              newTab.pdfBytes,
+              newTab.name.replace(/\.pdf$/i, '')
+            );
+            triggerBlobDownload(zipBlob, `${newTab.name.replace(/\.pdf$/i, '')}_imagenes.zip`);
+            showToast('¡Descargado! Imágenes PNG guardadas en .zip.');
+            return;
+          }
         }
 
         showToast(`Abierto: ${newTab.name} (${newTab.pageCount} págs.)`);
@@ -1268,6 +1297,38 @@ export const App: React.FC = () => {
       />
 
       <input
+        ref={quickMergeInputRef}
+        type="file"
+        accept="application/pdf"
+        multiple
+        className="hidden"
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          e.target.value = '';
+          if (files.length === 0) return;
+          try {
+            let combined: Uint8Array = new Uint8Array(await files[0].arrayBuffer());
+            if (files.length === 1) {
+              await openNewTabFromBytes(files[0].name, combined);
+              setRibbonTab('organize');
+              showToast('PDF abierto. Pulsa "Fusionar PDF" para añadir el segundo documento.');
+              return;
+            }
+            showToast(`Uniendo ${files.length} archivos PDF...`);
+            for (let i = 1; i < files.length; i++) {
+              const nextBytes = new Uint8Array(await files[i].arrayBuffer());
+              combined = await mergePdfs(combined, nextBytes);
+            }
+            await openNewTabFromBytes(`Unido_${files.length}_PDFs.pdf`, combined);
+            setRibbonTab('organize');
+            showToast(`¡Listo! ${files.length} PDFs unidos en un solo documento.`);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'No se pudieron unir los archivos PDF.');
+          }
+        }}
+      />
+
+      <input
         ref={imagesToPdfInputRef}
         type="file"
         accept="image/png,image/jpeg"
@@ -1523,21 +1584,43 @@ export const App: React.FC = () => {
             setRecentDocs(await loadRecentDocuments());
           }}
           onOpenFilePicker={() => openPdfInputRef.current?.click()}
+          onQuickMergePdfsPicker={() => quickMergeInputRef.current?.click()}
           onImagesToPdfPicker={() => imagesToPdfInputRef.current?.click()}
           onCreateTemplate={async (tpl) => {
             const { name, bytes } = await generateTemplatePdf(tpl);
             await openNewTabFromBytes(name, bytes);
           }}
           onOpenMarkdownCreator={() => setActiveModal('markdown-create')}
-          onLaunchQuickWorkflow={(opts) => {
-            if (tabs.length > 0) {
-              setActiveTabId(tabs[tabs.length - 1].id);
+          onLaunchQuickWorkflow={async (opts) => {
+            if (tabs.length > 0 && !opts.forcePickFile) {
+              const targetTab = tabs[tabs.length - 1];
+              setActiveTabId(targetTab.id);
               setRibbonTab(opts.ribbon);
               if (opts.tool) setActiveTool(opts.tool);
               if (opts.modal) setActiveModal(opts.modal);
+              if (opts.openEncryptModal) setEncryptModalOpen(true);
+              if (opts.rightPanel) setRightPanel(opts.rightPanel);
+              if (opts.autoExport === 'word') {
+                showToast('Convirtiendo PDF a Microsoft Word (.docx)...');
+                const blob = await exportTabToWordDocx(targetTab);
+                triggerBlobDownload(blob, `${targetTab.name.replace(/\.pdf$/i, '')}.docx`);
+                showToast('¡Descargado! PDF convertido a Word (.docx).');
+              } else if (opts.autoExport === 'excel') {
+                const blob = exportTablesToExcelXlsx(targetTab);
+                triggerBlobDownload(blob, `${targetTab.name.replace(/\.pdf$/i, '')}.xlsx`);
+                showToast('¡Descargado! Tablas exportadas a Excel (.xlsx).');
+              } else if (opts.autoExport === 'images') {
+                showToast('Convirtiendo páginas a imágenes PNG (.zip)...');
+                const zipBlob = await exportAllPagesAsImagesZip(
+                  targetTab.pdfBytes,
+                  targetTab.name.replace(/\.pdf$/i, '')
+                );
+                triggerBlobDownload(zipBlob, `${targetTab.name.replace(/\.pdf$/i, '')}_imagenes.zip`);
+                showToast('¡Descargado! Imágenes PNG guardadas en .zip.');
+              }
             } else {
               pendingWorkflowRef.current = opts;
-              showToast('Selecciona el PDF sobre el que deseas usar esta herramienta.');
+              showToast('Elige el PDF para iniciar esta herramienta.');
               openPdfInputRef.current?.click();
             }
           }}
