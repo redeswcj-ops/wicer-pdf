@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wicer-pdf-v6';
+const CACHE_NAME = 'wicer-pdf-v7';
 const CORE_ASSETS = [
   '/',
   '/index.html',

@@ -10,7 +10,6 @@ import {
   Network,
   Play,
   Send,
-  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sliders,
@@ -97,13 +96,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   onRunPipeline,
   collabProps,
 }) => {
-  const [aiConfig, setAiConfig] = useState<AiConfig>({
+  const [aiConfig] = useState<AiConfig>({
     provider: 'local-heuristic',
     endpoint: '',
     apiKey: '',
     model: '',
   });
-  const [showAiSettings, setShowAiSettings] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([
@@ -111,7 +109,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       id: 'welcome',
       role: 'assistant',
       content:
-        'Asistente de WICER PDF activo (100% Local Zero-Cloud). Pídeme un resumen ejecutivo, auditoría de riesgos legales, detección de datos personales PII o conecta tu propio modelo Ollama/Gemini/OpenAI.',
+        'Asistente Local de WICER PDF activo (100% Privado en tu dispositivo, sin claves ni envíos a la nube). Pídeme un resumen ejecutivo, auditoría de cláusulas legales o detección de datos sensibles PII.',
       timestamp: 'Ahora',
     },
   ]);
@@ -240,73 +238,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-600">
                 <Sparkles className="w-4 h-4" />
-                <span>Inteligencia Documental Híbrida</span>
+                <span>Análisis Documental Local</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAiSettings((s) => !s)}
-                className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-app-card hover:bg-app-hover border border-app-border text-app-sec font-medium"
-              >
-                <Settings2 className="w-3 h-3" /> BYOM
-              </button>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 font-semibold">
+                100% Offline
+              </span>
             </div>
-
-            {showAiSettings && (
-              <div className="p-2.5 rounded-xl bg-app-card border border-app-border space-y-2 text-xs">
-                <label className="block">
-                  <span className="text-[10px] text-app-muted uppercase font-semibold">Motor IA</span>
-                  <select
-                    value={aiConfig.provider}
-                    onChange={(e) => setAiConfig((c) => ({ ...c, provider: e.target.value as AiConfig['provider'] }))}
-                    className="w-full mt-0.5 bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
-                  >
-                    <option value="local-heuristic">100% Local Offline (Sin API Key)</option>
-                    <option value="ollama">Ollama Local (http://localhost:11434)</option>
-                    <option value="gemini">Google Gemini API (BYOM)</option>
-                    <option value="openai">OpenAI / Compatible Endpoint (BYOM)</option>
-                  </select>
-                </label>
-                {aiConfig.provider !== 'local-heuristic' && (
-                  <>
-                    <input
-                      type="text"
-                      value={aiConfig.model}
-                      onChange={(e) => setAiConfig((c) => ({ ...c, model: e.target.value }))}
-                      placeholder={
-                        aiConfig.provider === 'ollama'
-                          ? 'Modelo (ej. llama3.2)'
-                          : aiConfig.provider === 'gemini'
-                            ? 'Modelo (ej. gemini-2.5-flash)'
-                            : 'Modelo (ej. gpt-4o-mini)'
-                      }
-                      className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
-                    />
-                    {aiConfig.provider !== 'ollama' && (
-                      <input
-                        type="password"
-                        value={aiConfig.apiKey}
-                        onChange={(e) => setAiConfig((c) => ({ ...c, apiKey: e.target.value }))}
-                        placeholder="API Key (guardada solo en memoria)"
-                        className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
-                      />
-                    )}
-                    {(aiConfig.provider === 'ollama' || aiConfig.provider === 'openai') && (
-                      <input
-                        type="text"
-                        value={aiConfig.endpoint}
-                        onChange={(e) => setAiConfig((c) => ({ ...c, endpoint: e.target.value }))}
-                        placeholder={
-                          aiConfig.provider === 'ollama'
-                            ? 'http://localhost:11434/api/chat'
-                            : 'https://api.openai.com/v1/chat/completions'
-                        }
-                        className="w-full bg-app-panel border border-app-border rounded px-2 py-1 text-app-text"
-                      />
-                    )}
-                  </>
-                )}
-              </div>
-            )}
 
             <div className="flex flex-wrap gap-1.5">
               {[

@@ -889,7 +889,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                   onClick={() => onOpenRightPanel('ai')}
                   accent
                   icon={<Bot className="w-4 h-4" />}
-                  label="Copiloto IA Local & BYOM"
+                  label="Análisis Local Offline"
                 />
                 <ToolBtn
                   onClick={() => onOpenRightPanel('mindmap')}

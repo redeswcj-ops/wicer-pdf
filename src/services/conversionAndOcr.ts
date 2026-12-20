@@ -255,14 +255,13 @@ export async function createPdfFromMarkdownText(title: string, content: string):
   return await pdfDoc.save();
 }
 
-export type OcrQualityMode = 'fast' | 'balanced' | 'ultra' | 'ai-vision';
+export type OcrQualityMode = 'fast' | 'balanced' | 'ultra';
 export type OcrLayoutMode = 'auto' | 'table-form';
 
 export interface OcrRunOptions {
   lang: 'spa' | 'eng' | 'spa+eng';
   quality: OcrQualityMode;
   layoutMode?: OcrLayoutMode;
-  geminiApiKey?: string;
 }
 
 export interface OcrPageResult {
@@ -377,106 +376,16 @@ function createEnhancedOcrCanvas(srcCanvas: HTMLCanvasElement, strongSharpen: bo
   return out;
 }
 
-async function runGeminiVisionOcr(
-  colorCanvas: HTMLCanvasElement,
-  pageIndex: number,
-  baseHeightPt: number,
-  apiKey: string,
-  onProgress?: (pct: number, status: string) => void
-): Promise<OcrPageResult> {
-  if (!apiKey.trim()) {
-    throw new Error('Introduce tu API Key de Google Gemini para usar el modo IA Visión.');
-  }
-  onProgress?.(25, 'Enviando imagen de alta resolución a Gemini Vision...');
-  const jpegDataUrl = colorCanvas.toDataURL('image/jpeg', 0.92);
-  const b64 = jpegDataUrl.split(',')[1];
-  const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true })!;
-
-  const prompt = `Extrae TODOS los textos, cifras, nombres y celdas visibles en esta página de documento PDF.
-Devuelve ÚNICAMENTE un JSON válido con el formato:
-{"items":[{"text":"texto exacto","box_2d":[ymin,xmin,ymax,xmax]}]}
-donde box_2d son coordenadas normalizadas de 0 a 1000. Mantén cada celda de tabla como un item separado sin mezclar columnas.`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey.trim()
-    )}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: b64 } },
-            ],
-          },
-        ],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    throw new Error(`Error de Gemini Vision API (HTTP ${res.status}). Verifica tu API Key.`);
-  }
-
-  onProgress?.(85, 'Mapeando coordenadas exactas y colores de fondo...');
-  const data = await res.json();
-  const rawJsonText: string = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{"items":[]}';
-  const parsed = JSON.parse(rawJsonText) as { items?: Array<{ text: string; box_2d: [number, number, number, number] }> };
-  const items = parsed.items || [];
-
-  const lines = items
-    .filter((it) => it.text?.trim() && Array.isArray(it.box_2d) && it.box_2d.length === 4)
-    .map((it) => {
-      const [ymin, xmin, ymax, xmax] = it.box_2d;
-      const x = Math.max(0, Math.min(0.99, xmin / 1000));
-      const y = Math.max(0, Math.min(0.99, ymin / 1000));
-      const width = Math.max(0.012, Math.min(1 - x, (xmax - xmin) / 1000));
-      const height = Math.max(0.008, Math.min(0.25, (ymax - ymin) / 1000));
-      const { bgColor, textColor } = sampleBoxColors(
-        colorCtx,
-        x * colorCanvas.width,
-        y * colorCanvas.height,
-        (x + width) * colorCanvas.width,
-        (y + height) * colorCanvas.height,
-        colorCanvas.width,
-        colorCanvas.height
-      );
-      return {
-        text: it.text.trim(),
-        x,
-        y,
-        width,
-        height,
-        fontSizePt: Math.max(4.5, Math.min(36, Math.round(height * baseHeightPt * 0.8 * 10) / 10)),
-        bgColor,
-        textColor,
-      };
-    });
-
-  onProgress?.(100, `IA Visión completada (${lines.length} bloques precisos).`);
-  return {
-    pageIndex,
-    text: lines.map((l) => l.text).join('\n'),
-    confidence: 99,
-    engineLabel: 'IA Visión (Gemini 2.5 Flash)',
-    lines,
-  };
-}
-
 export async function runLocalOcrOnPdfPage(
   pdfBytes: Uint8Array,
   pageIndex: number,
   options: OcrRunOptions,
   onProgress?: (pct: number, status: string) => void
 ): Promise<OcrPageResult> {
-  const { lang, quality, layoutMode = 'table-form', geminiApiKey } = options;
+  const { lang, quality, layoutMode = 'table-form' } = options;
 
   const qualityPresets: Record<
-    Exclude<OcrQualityMode, 'ai-vision'>,
+    OcrQualityMode,
     { scale: number; dpi: string; langPath: string; label: string; enhance: boolean; strong: boolean }
   > = {
     fast: {
@@ -508,19 +417,6 @@ export async function runLocalOcrOnPdfPage(
   const proxy = await loadPdfProxy(pdfBytes);
   const page = await proxy.getPage(pageIndex + 1);
   const baseVp = page.getViewport({ scale: 1 });
-
-  if (quality === 'ai-vision') {
-    onProgress?.(10, 'Renderizando página a alta resolución para IA Visión...');
-    const vp = page.getViewport({ scale: 2.6 });
-    const colorCanvas = document.createElement('canvas');
-    colorCanvas.width = Math.floor(vp.width);
-    colorCanvas.height = Math.floor(vp.height);
-    const ctx = colorCanvas.getContext('2d', { willReadFrequently: true })!;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, colorCanvas.width, colorCanvas.height);
-    await page.render({ canvasContext: ctx, viewport: vp }).promise;
-    return await runGeminiVisionOcr(colorCanvas, pageIndex, baseVp.height, geminiApiKey || '', onProgress);
-  }
 
   const preset = qualityPresets[quality];
   onProgress?.(6, `Renderizando página a ${preset.dpi} DPI (${preset.label})...`);
