@@ -756,7 +756,7 @@ export const App: React.FC = () => {
     setTabZoom(availH / 841.89);
   }, [setTabZoom]);
 
-  // Ctrl + Mouse Wheel & Trackpad Pinch-to-Zoom over the PDF viewport
+  // Ctrl + Mouse Wheel & 2-Finger Touch Pinch-to-Zoom over the PDF viewport
   useEffect(() => {
     const el = viewportScrollRef.current;
     if (!el) return;
@@ -772,8 +772,44 @@ export const App: React.FC = () => {
       }
     };
 
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    const getTouchDist = (touches: TouchList) =>
+      Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2 && activeTabRef.current) {
+        pinchStartDist = getTouchDist(e.touches);
+        pinchStartZoom = activeTabRef.current.zoom;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist > 0 && activeTabRef.current) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches);
+        const ratio = dist / pinchStartDist;
+        const next = Math.max(0.25, Math.min(4.0, Math.round(pinchStartZoom * ratio * 100) / 100));
+        const curId = activeTabRef.current.id;
+        setTabs((prev) => prev.map((t) => (t.id === curId ? { ...t, zoom: next } : t)));
+      }
+    };
+
+    const onTouchEnd = () => {
+      pinchStartDist = 0;
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
   }, [activeTab?.id]);
 
   // Global keyboard shortcuts (Ctrl+K, Ctrl+Z, Ctrl+Y, Ctrl++/Ctrl+-/Ctrl+0, Delete, Escape)
@@ -1197,7 +1233,7 @@ export const App: React.FC = () => {
           await openNewTabFromBytes('Imagenes_Convertidas.pdf', pdfBytes);
         }
       }}
-      className="h-screen w-screen flex flex-col bg-app-canvas text-app-text overflow-hidden relative"
+      className="fixed inset-0 h-[100dvh] w-screen flex flex-col bg-app-canvas text-app-text overflow-hidden"
     >
       {/* Hidden File Inputs */}
       <input
@@ -1745,6 +1781,7 @@ export const App: React.FC = () => {
                           insertImageInputRef.current?.click();
                         }}
                         remoteCursors={activePeersArray.filter((rc) => rc.pageIndex === pIdx)}
+                        onRequestOcr={() => setActiveModal('ocr')}
                         onCursorMoveNormalized={(pgIdx, pt) => {
                           if (!collabSessionRef.current) return;
                           const now = performance.now();
@@ -1884,6 +1921,33 @@ export const App: React.FC = () => {
               },
             }}
           />
+          {/* Floating Touch-Friendly Mobile Zoom Pill (always reachable above browser bottom bar) */}
+          <div className="md:hidden fixed bottom-11 right-3 z-20 flex items-center gap-1 bg-app-panel/95 backdrop-blur-sm border border-app-borderstrong rounded-full px-2 py-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => setTabZoom(activeTab.zoom - 0.15)}
+              className="p-1.5 rounded-full hover:bg-app-hover text-app-text active:scale-95"
+              title="Alejar"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitWidth}
+              className="px-1.5 text-xs font-mono font-bold text-indigo-600 min-w-[44px] text-center"
+              title="Ajustar al ancho de pantalla"
+            >
+              {Math.round(activeTab.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabZoom(activeTab.zoom + 0.15)}
+              className="p-1.5 rounded-full hover:bg-app-hover text-app-text active:scale-95"
+              title="Acercar"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 

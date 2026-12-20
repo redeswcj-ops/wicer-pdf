@@ -299,27 +299,35 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   ref={sigCanvasRef}
                   width={460}
                   height={165}
-                  onMouseDown={(e) => {
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
                     isDrawingSig.current = true;
                     const rect = e.currentTarget.getBoundingClientRect();
+                    const scaleX = e.currentTarget.width / rect.width;
+                    const scaleY = e.currentTarget.height / rect.height;
                     const ctx = e.currentTarget.getContext('2d')!;
                     ctx.strokeStyle = sigInk;
                     ctx.lineWidth = 2.8;
                     ctx.lineCap = 'round';
                     ctx.beginPath();
-                    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+                    ctx.moveTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
                   }}
-                  onMouseMove={(e) => {
+                  onPointerMove={(e) => {
                     if (!isDrawingSig.current) return;
                     const rect = e.currentTarget.getBoundingClientRect();
+                    const scaleX = e.currentTarget.width / rect.width;
+                    const scaleY = e.currentTarget.height / rect.height;
                     const ctx = e.currentTarget.getContext('2d')!;
-                    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+                    ctx.lineTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
                     ctx.stroke();
                   }}
-                  onMouseUp={() => {
+                  onPointerUp={() => {
                     isDrawingSig.current = false;
                   }}
-                  className="w-full bg-white rounded-xl border-2 border-dashed border-app-borderstrong cursor-crosshair shadow-inner"
+                  onPointerCancel={() => {
+                    isDrawingSig.current = false;
+                  }}
+                  className="w-full bg-white rounded-xl border-2 border-dashed border-app-borderstrong cursor-crosshair shadow-inner touch-none"
                 />
                 <div className="flex justify-between text-xs text-app-muted">
                   <span>Dibuja tu firma con el ratón o trackpad</span>

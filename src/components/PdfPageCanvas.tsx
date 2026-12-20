@@ -52,6 +52,7 @@ interface PdfPageCanvasProps {
   onRequestImageUploadAt: (pageIndex: number, pt: NormalizedPoint) => void;
   remoteCursors?: PeerPresence[];
   onCursorMoveNormalized?: (pageIndex: number, pt: NormalizedPoint) => void;
+  onRequestOcr?: () => void;
 }
 
 export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
@@ -85,6 +86,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   onRequestImageUploadAt,
   remoteCursors = [],
   onCursorMoveNormalized,
+  onRequestOcr,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -138,7 +140,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     setDragCurrent(null);
   }, [activeTool]);
 
-  const getNormalizedPoint = (e: React.MouseEvent): NormalizedPoint => {
+  const getNormalizedPoint = (e: React.PointerEvent | React.MouseEvent): NormalizedPoint => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
     return {
@@ -147,8 +149,22 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     };
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
+  const isTouchDrawingTool =
+    activeTool === 'freehand' ||
+    activeTool === 'highlight' ||
+    activeTool === 'underline' ||
+    activeTool === 'strikeout' ||
+    activeTool === 'rect' ||
+    activeTool === 'ellipse' ||
+    activeTool === 'cloud' ||
+    activeTool === 'line' ||
+    activeTool === 'arrow' ||
+    activeTool === 'redact-area' ||
+    activeTool === 'crop' ||
+    activeTool === 'snapshot';
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const pt = getNormalizedPoint(e);
 
     // If user just created an eSignature in modal, place it right where they click!
@@ -351,7 +367,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     setDragCurrent(pt);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent) => {
     const pt = getNormalizedPoint(e);
     onCursorMoveNormalized?.(pageIndex, pt);
 
@@ -373,7 +389,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     }
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = () => {
     if (movingObj) {
       setMovingObj(null);
       return;
@@ -546,9 +562,36 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             : 'pdf-filter-normal';
 
   const qNorm = searchQuery.trim().toLowerCase();
+  const activeEditingBlock = editingBlockId ? nativeBlocks.find((b) => b.id === editingBlockId) || null : null;
 
   return (
     <div className="relative flex flex-col items-center mb-6">
+      {/* Contextual Guidance Banner when Native Text Edit Mode is active */}
+      {activeTool === 'edit-native-text' && (
+        <div className="w-full max-w-full mb-2 px-3 py-1.5 rounded-xl bg-indigo-600/12 border border-indigo-500/35 text-[11px] text-app-text flex flex-wrap items-center justify-between gap-2">
+          {nativeBlocks.length > 0 ? (
+            <span>
+              <strong className="text-indigo-600">Edición Directa Activa:</strong> Toca cualquier recuadro azul de texto para editarlo ({nativeBlocks.length} bloques en esta página).
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between w-full gap-2">
+              <span>
+                <strong className="text-amber-600">Página sin texto seleccionable (escaneada):</strong> Ejecuta OCR para hacerla editable o usa &quot;Añadir Texto&quot;.
+              </span>
+              {onRequestOcr && (
+                <button
+                  type="button"
+                  onClick={onRequestOcr}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold text-[11px]"
+                >
+                  Ejecutar OCR Local
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Page Badge + Active Multi-Point Measurement Banner */}
       <div className="flex items-center justify-between w-full max-w-full mb-1.5 px-1 text-[11px] text-app-muted">
         <span>
@@ -573,11 +616,14 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       {/* Interactive PDF Page Surface */}
       <div
         ref={containerRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         style={{ width: dims.width, height: dims.height }}
         className={`relative bg-white shadow-xl shadow-slate-500/20 rounded-sm overflow-hidden ring-1 ring-black/10 ${
+          isTouchDrawingTool ? 'touch-none' : ''
+        } ${
           activeTool === 'hand'
             ? 'cursor-grab'
             : activeTool === 'edit-native-text'
@@ -691,115 +737,44 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           return (
             <div
               key={blk.id}
-              onMouseDown={(e) => {
+              onClick={(e) => {
                 if (activeTool === 'edit-native-text') {
                   e.stopPropagation();
                   setEditingBlockId(blk.id);
                 }
               }}
+              onPointerDown={(e) => {
+                if (activeTool === 'edit-native-text') {
+                  e.stopPropagation();
+                }
+              }}
               style={{
                 left: `${blk.x * 100}%`,
                 top: `${blk.y * 100}%`,
-                minWidth: `${blk.width * 100}%`,
-                minHeight: `${blk.height * 100}%`,
+                minWidth: `${Math.max(blk.width * 100, activeTool === 'edit-native-text' ? 4 : 0)}%`,
+                minHeight: `${Math.max(blk.height * 100, activeTool === 'edit-native-text' ? 1.8 : 0)}%`,
               }}
               className={`absolute transition-all ${
                 isEditingThis
-                  ? 'bg-white ring-2 ring-indigo-600 z-30 shadow-lg rounded-sm px-1'
+                  ? 'bg-white ring-2 ring-indigo-600 z-30 shadow-md rounded-xs'
                   : blk.isModified || blk.isDeleted
-                    ? 'bg-white hover:ring-1 hover:ring-indigo-400'
-                    : 'hover:bg-indigo-500/10 hover:ring-1 hover:ring-indigo-500/60 rounded-xs'
+                    ? 'bg-white ring-1 ring-emerald-500/60 hover:ring-indigo-500 z-10'
+                    : 'bg-indigo-500/10 ring-1 ring-indigo-500/45 hover:bg-indigo-500/20 hover:ring-indigo-600 rounded-xs cursor-pointer z-10'
               }`}
+              title={activeTool === 'edit-native-text' ? `Toca para editar: "${blk.currentText}"` : undefined}
             >
-              {isEditingThis ? (
-                <div className="flex flex-col gap-1 py-0.5" onMouseDown={(e) => e.stopPropagation()}>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={blk.isDeleted ? '' : blk.currentText}
-                    onChange={(e) =>
-                      onUpdateNativeBlock(blk.id, {
-                        currentText: e.target.value,
-                        isModified: true,
-                        isDeleted: false,
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === 'Escape') setEditingBlockId(null);
-                    }}
-                    style={{
-                      fontSize: `${blk.fontSizePt * zoom}px`,
-                      fontWeight: blk.bold ? 700 : 400,
-                      color: blk.color,
-                    }}
-                    className="w-full min-w-[240px] bg-white focus:outline-none text-slate-900"
-                  />
-                  <div className="flex items-center gap-1 bg-slate-900 text-white px-1.5 py-0.5 rounded text-[10px] shadow w-fit">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateNativeBlock(blk.id, { bold: !blk.bold, isModified: true })}
-                      className={`px-1 rounded ${blk.bold ? 'bg-indigo-600 font-bold' : 'hover:bg-slate-700'}`}
-                    >
-                      B
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateNativeBlock(blk.id, {
-                          fontSizePt: Math.max(6, blk.fontSizePt - 1),
-                          isModified: true,
-                        })
-                      }
-                      className="px-1 hover:bg-slate-700"
-                    >
-                      A-
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateNativeBlock(blk.id, {
-                          fontSizePt: Math.min(36, blk.fontSizePt + 1),
-                          isModified: true,
-                        })
-                      }
-                      className="px-1 hover:bg-slate-700"
-                    >
-                      A+
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateNativeBlock(blk.id, { isDeleted: true, isModified: true });
-                        setEditingBlockId(null);
-                      }}
-                      className="px-1 text-rose-400 hover:bg-slate-700"
-                      title="Borrar bloque de texto del PDF"
-                    >
-                      Borrar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingBlockId(null)}
-                      className="px-1.5 bg-emerald-600 rounded text-white font-medium"
-                    >
-                      OK
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                (blk.isModified || blk.isDeleted) && (
-                  <span
-                    style={{
-                      fontSize: `${blk.fontSizePt * zoom}px`,
-                      fontWeight: blk.bold ? 700 : 400,
-                      color: blk.color,
-                      lineHeight: 1.15,
-                    }}
-                    className="block whitespace-nowrap select-none"
-                  >
-                    {blk.isDeleted ? '' : blk.currentText}
-                  </span>
-                )
+              {(blk.isModified || blk.isDeleted) && (
+                <span
+                  style={{
+                    fontSize: `${blk.fontSizePt * zoom}px`,
+                    fontWeight: blk.bold ? 700 : 400,
+                    color: blk.color,
+                    lineHeight: 1.15,
+                  }}
+                  className="block whitespace-nowrap select-none"
+                >
+                  {blk.isDeleted ? '' : blk.currentText}
+                </span>
               )}
             </div>
           );
@@ -1159,6 +1134,122 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           </div>
         ))}
       </div>
+
+      {/* Floating Responsive Native Text Block Editor Sheet (Touch & Desktop Friendly!) */}
+      {activeEditingBlock && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-12 left-1/2 -translate-x-1/2 w-[94vw] max-w-xl z-50 rounded-2xl bg-app-panel border-2 border-indigo-500 shadow-2xl p-3 space-y-2.5"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-indigo-600">Editando Texto del PDF (Pág. {pageIndex + 1})</span>
+            <span className="text-app-muted font-mono">{Math.round(activeEditingBlock.fontSizePt)} pt</span>
+          </div>
+
+          <input
+            type="text"
+            autoFocus
+            value={activeEditingBlock.isDeleted ? '' : activeEditingBlock.currentText}
+            onChange={(e) =>
+              onUpdateNativeBlock(activeEditingBlock.id, {
+                currentText: e.target.value,
+                isModified: true,
+                isDeleted: false,
+              })
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === 'Escape') setEditingBlockId(null);
+            }}
+            className="w-full px-3 py-2 rounded-xl bg-app-card border border-app-border text-sm text-app-text focus:outline-none focus:border-indigo-500"
+            placeholder="Escribe el nuevo texto..."
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNativeBlock(activeEditingBlock.id, { bold: !activeEditingBlock.bold, isModified: true })
+                }
+                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                  activeEditingBlock.bold
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-app-card text-app-text border-app-border'
+                }`}
+              >
+                B
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNativeBlock(activeEditingBlock.id, {
+                    fontSizePt: Math.max(5, Math.round((activeEditingBlock.fontSizePt - 1) * 10) / 10),
+                    isModified: true,
+                  })
+                }
+                className="px-2 py-1 rounded-lg bg-app-card border border-app-border text-app-text font-medium"
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNativeBlock(activeEditingBlock.id, {
+                    fontSizePt: Math.min(36, Math.round((activeEditingBlock.fontSizePt + 1) * 10) / 10),
+                    isModified: true,
+                  })
+                }
+                className="px-2 py-1 rounded-lg bg-app-card border border-app-border text-app-text font-medium"
+              >
+                A+
+              </button>
+              <input
+                type="color"
+                value={activeEditingBlock.color}
+                onChange={(e) =>
+                  onUpdateNativeBlock(activeEditingBlock.id, { color: e.target.value, isModified: true })
+                }
+                className="w-7 h-7 rounded cursor-pointer border border-app-border bg-transparent"
+                title="Color del texto"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNativeBlock(activeEditingBlock.id, {
+                    currentText: activeEditingBlock.originalText,
+                    isModified: false,
+                    isDeleted: false,
+                  })
+                }
+                className="px-2.5 py-1 rounded-lg bg-app-card border border-app-border text-app-sec text-[11px]"
+              >
+                Restaurar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateNativeBlock(activeEditingBlock.id, { isDeleted: true, isModified: true });
+                  setEditingBlockId(null);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-600 font-semibold text-[11px]"
+              >
+                Borrar
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingBlockId(null)}
+                className="px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
