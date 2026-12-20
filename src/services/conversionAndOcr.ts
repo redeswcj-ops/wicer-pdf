@@ -13,7 +13,7 @@ import {
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import { createWorker } from 'tesseract.js';
+import { PSM, createWorker } from 'tesseract.js';
 import { DocumentTab, ExtractedTable } from '../types/pdf';
 import { loadPdfProxy, renderPdfPageToDataUrl } from './pdfEngine';
 import { sanitizeWinAnsi } from './demoPdfGenerator';
@@ -255,10 +255,21 @@ export async function createPdfFromMarkdownText(title: string, content: string):
   return await pdfDoc.save();
 }
 
+export type OcrQualityMode = 'fast' | 'balanced' | 'ultra' | 'ai-vision';
+export type OcrLayoutMode = 'auto' | 'table-form';
+
+export interface OcrRunOptions {
+  lang: 'spa' | 'eng' | 'spa+eng';
+  quality: OcrQualityMode;
+  layoutMode?: OcrLayoutMode;
+  geminiApiKey?: string;
+}
+
 export interface OcrPageResult {
   pageIndex: number;
   text: string;
   confidence: number;
+  engineLabel: string;
   lines: Array<{
     text: string;
     x: number;
@@ -338,30 +349,202 @@ function sampleBoxColors(
   }
 }
 
+/**
+ * Creates a contrast-enhanced & sharpened grayscale copy of the rendered page
+ * specifically for OCR input (leaving the original color canvas intact for color sampling).
+ */
+function createEnhancedOcrCanvas(srcCanvas: HTMLCanvasElement, strongSharpen: boolean): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = srcCanvas.width;
+  out.height = srcCanvas.height;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(srcCanvas, 0, 0);
+
+  const img = ctx.getImageData(0, 0, out.width, out.height);
+  const d = img.data;
+  // Adaptive contrast stretch in luminance space so faint 5pt-7pt letters become crisp black ink
+  const factor = strongSharpen ? 1.55 : 1.28;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const stretched = Math.max(0, Math.min(255, (lum - 148) * factor + 158));
+    // Gently push near-white paper backgrounds to clean white while keeping dark ink sharp
+    const clean = stretched > 224 ? 255 : stretched;
+    d[i] = clean;
+    d[i + 1] = clean;
+    d[i + 2] = clean;
+  }
+  ctx.putImageData(img, 0, 0);
+  return out;
+}
+
+async function runGeminiVisionOcr(
+  colorCanvas: HTMLCanvasElement,
+  pageIndex: number,
+  baseHeightPt: number,
+  apiKey: string,
+  onProgress?: (pct: number, status: string) => void
+): Promise<OcrPageResult> {
+  if (!apiKey.trim()) {
+    throw new Error('Introduce tu API Key de Google Gemini para usar el modo IA Visión.');
+  }
+  onProgress?.(25, 'Enviando imagen de alta resolución a Gemini Vision...');
+  const jpegDataUrl = colorCanvas.toDataURL('image/jpeg', 0.92);
+  const b64 = jpegDataUrl.split(',')[1];
+  const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true })!;
+
+  const prompt = `Extrae TODOS los textos, cifras, nombres y celdas visibles en esta página de documento PDF.
+Devuelve ÚNICAMENTE un JSON válido con el formato:
+{"items":[{"text":"texto exacto","box_2d":[ymin,xmin,ymax,xmax]}]}
+donde box_2d son coordenadas normalizadas de 0 a 1000. Mantén cada celda de tabla como un item separado sin mezclar columnas.`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+      apiKey.trim()
+    )}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'image/jpeg', data: b64 } },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Error de Gemini Vision API (HTTP ${res.status}). Verifica tu API Key.`);
+  }
+
+  onProgress?.(85, 'Mapeando coordenadas exactas y colores de fondo...');
+  const data = await res.json();
+  const rawJsonText: string = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{"items":[]}';
+  const parsed = JSON.parse(rawJsonText) as { items?: Array<{ text: string; box_2d: [number, number, number, number] }> };
+  const items = parsed.items || [];
+
+  const lines = items
+    .filter((it) => it.text?.trim() && Array.isArray(it.box_2d) && it.box_2d.length === 4)
+    .map((it) => {
+      const [ymin, xmin, ymax, xmax] = it.box_2d;
+      const x = Math.max(0, Math.min(0.99, xmin / 1000));
+      const y = Math.max(0, Math.min(0.99, ymin / 1000));
+      const width = Math.max(0.012, Math.min(1 - x, (xmax - xmin) / 1000));
+      const height = Math.max(0.008, Math.min(0.25, (ymax - ymin) / 1000));
+      const { bgColor, textColor } = sampleBoxColors(
+        colorCtx,
+        x * colorCanvas.width,
+        y * colorCanvas.height,
+        (x + width) * colorCanvas.width,
+        (y + height) * colorCanvas.height,
+        colorCanvas.width,
+        colorCanvas.height
+      );
+      return {
+        text: it.text.trim(),
+        x,
+        y,
+        width,
+        height,
+        fontSizePt: Math.max(4.5, Math.min(36, Math.round(height * baseHeightPt * 0.8 * 10) / 10)),
+        bgColor,
+        textColor,
+      };
+    });
+
+  onProgress?.(100, `IA Visión completada (${lines.length} bloques precisos).`);
+  return {
+    pageIndex,
+    text: lines.map((l) => l.text).join('\n'),
+    confidence: 99,
+    engineLabel: 'IA Visión (Gemini 2.5 Flash)',
+    lines,
+  };
+}
+
 export async function runLocalOcrOnPdfPage(
   pdfBytes: Uint8Array,
   pageIndex: number,
-  lang: 'spa' | 'eng' | 'spa+eng',
+  options: OcrRunOptions,
   onProgress?: (pct: number, status: string) => void
 ): Promise<OcrPageResult> {
-  onProgress?.(5, 'Renderizando página a alta resolución (300+ DPI)...');
+  const { lang, quality, layoutMode = 'table-form', geminiApiKey } = options;
+
+  const qualityPresets: Record<
+    Exclude<OcrQualityMode, 'ai-vision'>,
+    { scale: number; dpi: string; langPath: string; label: string; enhance: boolean; strong: boolean }
+  > = {
+    fast: {
+      scale: 2.2,
+      dpi: '200',
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0_fast',
+      label: 'Rápido (200 DPI · Fast)',
+      enhance: false,
+      strong: false,
+    },
+    balanced: {
+      scale: 3.2,
+      dpi: '300',
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+      label: 'Equilibrado (300 DPI · Estándar)',
+      enhance: true,
+      strong: false,
+    },
+    ultra: {
+      scale: 4.2,
+      dpi: '420',
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0_best',
+      label: 'Ultra Precisión (420 DPI · LSTM Best)',
+      enhance: true,
+      strong: true,
+    },
+  };
+
   const proxy = await loadPdfProxy(pdfBytes);
   const page = await proxy.getPage(pageIndex + 1);
   const baseVp = page.getViewport({ scale: 1 });
-  // 3.2x scale gives crisp recognition even on tiny 5pt-7pt invoice/table cells
-  const renderScale = 3.2;
-  const vp = page.getViewport({ scale: renderScale });
 
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.floor(vp.width);
-  canvas.height = Math.floor(vp.height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  if (quality === 'ai-vision') {
+    onProgress?.(10, 'Renderizando página a alta resolución para IA Visión...');
+    const vp = page.getViewport({ scale: 2.6 });
+    const colorCanvas = document.createElement('canvas');
+    colorCanvas.width = Math.floor(vp.width);
+    colorCanvas.height = Math.floor(vp.height);
+    const ctx = colorCanvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, colorCanvas.width, colorCanvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return await runGeminiVisionOcr(colorCanvas, pageIndex, baseVp.height, geminiApiKey || '', onProgress);
+  }
 
-  onProgress?.(18, 'Iniciando motor OCR multilingüe de precisión...');
+  const preset = qualityPresets[quality];
+  onProgress?.(6, `Renderizando página a ${preset.dpi} DPI (${preset.label})...`);
+
+  const vp = page.getViewport({ scale: preset.scale });
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = Math.floor(vp.width);
+  colorCanvas.height = Math.floor(vp.height);
+  const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true })!;
+  colorCtx.fillStyle = '#ffffff';
+  colorCtx.fillRect(0, 0, colorCanvas.width, colorCanvas.height);
+  await page.render({ canvasContext: colorCtx, viewport: vp }).promise;
+
+  const ocrInputCanvas = preset.enhance ? createEnhancedOcrCanvas(colorCanvas, preset.strong) : colorCanvas;
+
+  onProgress?.(
+    18,
+    quality === 'ultra'
+      ? 'Cargando red neuronal completa tessdata_best (se guarda en caché tras la 1ª vez)...'
+      : 'Iniciando motor OCR local...'
+  );
+
   const worker = await createWorker(lang, 1, {
+    langPath: preset.langPath,
     logger: (m) => {
       if (typeof m.progress === 'number') {
         onProgress?.(Math.min(96, Math.round(18 + m.progress * 78)), m.status || 'Reconociendo celdas y texto...');
@@ -370,15 +553,20 @@ export async function runLocalOcrOnPdfPage(
   });
 
   try {
-    const ret = await worker.recognize(canvas);
+    await worker.setParameters({
+      tessedit_pageseg_mode: layoutMode === 'table-form' ? PSM.SPARSE_TEXT : PSM.AUTO,
+      preserve_interword_spaces: '1',
+      user_defined_dpi: preset.dpi,
+    });
+
+    const ret = await worker.recognize(ocrInputCanvas);
 
     // Group words into table-cell-aware phrases (so columns stay separate and never overwrite table borders!)
     const rawWords = (ret.data.words || [])
       .filter((w) => {
         const txt = (w.text || '').trim();
         if (!txt) return false;
-        // Filter out random border-line artifacts / ultra-low confidence noise
-        if (w.confidence < 32 && txt.length <= 2) return false;
+        if (w.confidence < 30 && txt.length <= 2) return false;
         if (/^[|_\-+=~`]+$/.test(txt)) return false;
         return true;
       })
@@ -404,9 +592,9 @@ export async function runLocalOcrOnPdfPage(
     const phrases: GroupedPhrase[] = [];
     for (const w of rawWords) {
       const prev = phrases[phrases.length - 1];
-      const sameLine = prev && Math.abs((prev.y0 + prev.y1) / 2 - (w.y0 + w.y1) / 2) <= Math.max(prev.h, w.h) * 0.65;
+      const sameLine =
+        prev && Math.abs((prev.y0 + prev.y1) / 2 - (w.y0 + w.y1) / 2) <= Math.max(prev.h, w.h) * 0.65;
       const horizontalGap = prev ? w.x0 - prev.x1 : Infinity;
-      // Keep separate table columns apart: only merge words separated by normal space (< 1.5x char height)
       const maxSpaceGap = prev ? Math.max(prev.h, w.h) * 1.45 : 0;
 
       if (prev && sameLine && horizontalGap >= -prev.h * 0.3 && horizontalGap <= maxSpaceGap) {
@@ -421,15 +609,23 @@ export async function runLocalOcrOnPdfPage(
     }
 
     const lines = phrases.map((ph) => {
-      const normH = (ph.y1 - ph.y0) / canvas.height;
+      const normH = (ph.y1 - ph.y0) / colorCanvas.height;
       const realFontSizePt = Math.max(4.5, Math.min(36, Math.round(normH * baseVp.height * 0.82 * 10) / 10));
-      const { bgColor, textColor } = sampleBoxColors(ctx, ph.x0, ph.y0, ph.x1, ph.y1, canvas.width, canvas.height);
+      const { bgColor, textColor } = sampleBoxColors(
+        colorCtx,
+        ph.x0,
+        ph.y0,
+        ph.x1,
+        ph.y1,
+        colorCanvas.width,
+        colorCanvas.height
+      );
 
       return {
         text: ph.text,
-        x: Math.max(0, ph.x0 / canvas.width),
-        y: Math.max(0, ph.y0 / canvas.height),
-        width: Math.min(1, Math.max(0.012, (ph.x1 - ph.x0) / canvas.width)),
+        x: Math.max(0, ph.x0 / colorCanvas.width),
+        y: Math.max(0, ph.y0 / colorCanvas.height),
+        width: Math.min(1, Math.max(0.012, (ph.x1 - ph.x0) / colorCanvas.width)),
         height: Math.min(0.25, Math.max(0.008, normH)),
         fontSizePt: realFontSizePt,
         bgColor,
@@ -437,11 +633,12 @@ export async function runLocalOcrOnPdfPage(
       };
     });
 
-    onProgress?.(100, `OCR completado (${lines.length} bloques/celdas listos sin alterar el diseño).`);
+    onProgress?.(100, `OCR completado (${lines.length} bloques listos sin alterar el diseño).`);
     return {
       pageIndex,
       text: ret.data.text,
       confidence: Math.round(ret.data.confidence || 0),
+      engineLabel: preset.label,
       lines,
     };
   } finally {

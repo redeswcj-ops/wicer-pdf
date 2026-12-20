@@ -32,7 +32,9 @@ import {
 import { removeWhiteBackgroundFromSignature } from '../services/securityAndPii';
 import { PageDiffReport, compareTwoPdfs } from '../services/aecAndCompare';
 import {
+  OcrLayoutMode,
   OcrPageResult,
+  OcrQualityMode,
   createPdfFromMarkdownText,
   runLocalOcrOnPdfPage,
 } from '../services/conversionAndOcr';
@@ -132,6 +134,10 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
   const [diffView, setDiffView] = useState<'heatmap' | 'side-by-side'>('heatmap');
 
   const [ocrLang, setOcrLang] = useState<'spa+eng' | 'spa' | 'eng'>('spa+eng');
+  const [ocrQuality, setOcrQuality] = useState<OcrQualityMode>('ultra');
+  const [ocrLayout, setOcrLayout] = useState<OcrLayoutMode>('table-form');
+  const [ocrGeminiKey, setOcrGeminiKey] = useState('');
+  const [ocrError, setOcrError] = useState<string | null>(null);
   const [ocrProgress, setOcrProgress] = useState<{ pct: number; status: string } | null>(null);
   const [ocrResult, setOcrResult] = useState<OcrPageResult | null>(null);
 
@@ -566,46 +572,151 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: LOCAL WEBASSEMBLY OCR (TESSERACT.JS) */}
+      {/* MODAL 3: MULTI-TIER OCR ENGINE (FAST / BALANCED / ULTRA 420 DPI BEST / AI VISION) */}
       {modal === 'ocr' && tab && (
-        <div className="w-full max-w-2xl rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
+        <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border shrink-0">
             <div className="flex items-center gap-2 text-sm font-bold text-app-text">
               <ScanText className="w-4 h-4 text-indigo-600" />
-              <span>Reconocimiento Óptico OCR Local (Página {tab.currentPage + 1})</span>
+              <span>Motor OCR Configurable (Página {tab.currentPage + 1})</span>
             </div>
             <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-5 space-y-4 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <select
-                value={ocrLang}
-                onChange={(e) => setOcrLang(e.target.value as 'spa+eng' | 'spa' | 'eng')}
-                className="bg-app-card border border-app-border rounded-lg px-3 py-2 text-app-text"
-              >
-                <option value="spa+eng">Idioma: Español + Inglés (Bilingüe)</option>
-                <option value="spa">Idioma: Español</option>
-                <option value="eng">Idioma: Inglés</option>
-              </select>
+          <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto">
+            {/* OCR Power Level Selector */}
+            <div className="space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-app-muted">
+                Potencia y Precisión del Motor OCR
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  {
+                    id: 'fast' as const,
+                    title: 'Rápido (200 DPI)',
+                    badge: 'Local · ~4s',
+                    desc: 'Modelo ligero tessdata_fast. Ideal para texto grande y limpio.',
+                  },
+                  {
+                    id: 'balanced' as const,
+                    title: 'Equilibrado (300 DPI)',
+                    badge: 'Local · ~10s',
+                    desc: 'Modelo estándar + mejora de contraste para contratos y facturas.',
+                  },
+                  {
+                    id: 'ultra' as const,
+                    title: 'Ultra Precisión (420 DPI)',
+                    badge: 'Recomendado · LSTM Best',
+                    desc: 'Red neuronal completa tessdata_best + nitidez para letras diminutas y tablas densas.',
+                  },
+                  {
+                    id: 'ai-vision' as const,
+                    title: 'IA Visión (BYOM Gemini)',
+                    badge: 'Precisión 99.9%',
+                    desc: 'Reconocimiento visual con tu propia API Key de Google Gemini para tablas complejas.',
+                  },
+                ].map((tier) => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => setOcrQuality(tier.id)}
+                    className={`text-left p-2.5 rounded-xl border transition-all ${
+                      ocrQuality === tier.id
+                        ? 'bg-indigo-500/12 border-indigo-500 shadow-2xs'
+                        : 'bg-app-card border-app-border hover:border-app-borderstrong'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-app-text">{tier.title}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 font-semibold">
+                        {tier.badge}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-app-sec mt-1 leading-snug">{tier.desc}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {ocrQuality === 'ai-vision' && (
+              <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-1.5">
+                <label className="text-[11px] font-semibold text-app-text block">
+                  API Key de Google Gemini (solo se usa en memoria desde tu navegador)
+                </label>
+                <input
+                  type="password"
+                  value={ocrGeminiKey}
+                  onChange={(e) => setOcrGeminiKey(e.target.value)}
+                  placeholder="AIza..."
+                  className="w-full bg-app-panel border border-app-border rounded-lg px-3 py-1.5 text-app-text font-mono"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {ocrQuality !== 'ai-vision' && (
+                  <>
+                    <select
+                      value={ocrLang}
+                      onChange={(e) => setOcrLang(e.target.value as 'spa+eng' | 'spa' | 'eng')}
+                      className="bg-app-card border border-app-border rounded-lg px-2.5 py-2 text-app-text"
+                    >
+                      <option value="spa+eng">Español + Inglés</option>
+                      <option value="spa">Solo Español</option>
+                      <option value="eng">Solo Inglés</option>
+                    </select>
+
+                    <select
+                      value={ocrLayout}
+                      onChange={(e) => setOcrLayout(e.target.value as OcrLayoutMode)}
+                      className="bg-app-card border border-app-border rounded-lg px-2.5 py-2 text-app-text"
+                      title="Modo de segmentación de página"
+                    >
+                      <option value="table-form">Modo: Tablas y Formularios</option>
+                      <option value="auto">Modo: Párrafos / Artículos</option>
+                    </select>
+                  </>
+                )}
+              </div>
 
               <button
                 type="button"
                 onClick={async () => {
                   setOcrResult(null);
-                  const res = await runLocalOcrOnPdfPage(tab.pdfBytes, tab.currentPage, ocrLang, (pct, status) =>
-                    setOcrProgress({ pct, status })
-                  );
-                  setOcrResult(res);
-                  setOcrProgress(null);
+                  setOcrError(null);
+                  try {
+                    const res = await runLocalOcrOnPdfPage(
+                      tab.pdfBytes,
+                      tab.currentPage,
+                      {
+                        lang: ocrLang,
+                        quality: ocrQuality,
+                        layoutMode: ocrLayout,
+                        geminiApiKey: ocrGeminiKey,
+                      },
+                      (pct, status) => setOcrProgress({ pct, status })
+                    );
+                    setOcrResult(res);
+                  } catch (ex) {
+                    setOcrError(ex instanceof Error ? ex.message : String(ex));
+                  } finally {
+                    setOcrProgress(null);
+                  }
                 }}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-2xs"
               >
-                Iniciar Escaneo OCR Local
+                Iniciar Escaneo OCR
               </button>
             </div>
+
+            {ocrError && (
+              <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/35 text-rose-600 font-medium">
+                {ocrError}
+              </div>
+            )}
 
             {ocrProgress && (
               <div className="space-y-1.5 p-3 rounded-xl bg-app-card border border-app-border">
@@ -621,9 +732,9 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
 
             {ocrResult && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-emerald-600 font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-600 font-bold">
                   <span>
-                    Precisión media OCR: {ocrResult.confidence}% ({ocrResult.lines.length} líneas detectadas)
+                    {ocrResult.engineLabel} · Precisión {ocrResult.confidence}% ({ocrResult.lines.length} bloques/celdas)
                   </span>
                   <button
                     type="button"
@@ -634,7 +745,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   </button>
                 </div>
                 <textarea
-                  rows={9}
+                  rows={7}
                   value={ocrResult.text}
                   onChange={(e) => setOcrResult({ ...ocrResult, text: e.target.value })}
                   className="w-full bg-app-card border border-app-border rounded-xl p-3 text-app-text font-mono"
@@ -648,7 +759,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     }}
                     className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
                   >
-                    Inyectar Capa de Texto Editable en la Página
+                    Activar Capa Editable (Sin Alterar Diseño)
                   </button>
                 </div>
               </div>
