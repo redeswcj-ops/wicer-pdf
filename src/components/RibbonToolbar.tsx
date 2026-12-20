@@ -659,6 +659,13 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                   label="Editar Texto Nativo"
                   badge="DIRECTO"
                 />
+                <ToolBtn
+                  tool="patch-text"
+                  accent
+                  icon={<Wand2 className="w-4 h-4 text-emerald-600" />}
+                  label="Corregir Zona (Sin OCR)"
+                  badge="RÁPIDO"
+                />
                 <ToolBtn tool="add-text" icon={<FileText className="w-4 h-4" />} label="Añadir Texto" />
                 <ToolBtn tool="add-image" icon={<ImageIcon className="w-4 h-4" />} label="Insertar Imagen" />
                 <ToolBtn tool="link" icon={<Link2 className="w-4 h-4" />} label="Añadir Enlace" />

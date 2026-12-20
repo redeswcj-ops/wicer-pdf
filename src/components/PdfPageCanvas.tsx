@@ -35,6 +35,7 @@ interface PdfPageCanvasProps {
   selectedObjectId: string | null;
   onSelectObject: (id: string | null) => void;
   onUpdateNativeBlock: (blockId: string, patch: Partial<NativeTextBlock>) => void;
+  onCreateNativeBlock: (block: NativeTextBlock) => void;
   onAddObject: (obj: PdfOverlayObject) => void;
   onUpdateObject: (id: string, patch: Partial<PdfOverlayObject>) => void;
   onDeleteObject: (id: string) => void;
@@ -69,6 +70,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   selectedObjectId,
   onSelectObject,
   onUpdateNativeBlock,
+  onCreateNativeBlock,
   onAddObject,
   onUpdateObject,
   onDeleteObject,
@@ -150,6 +152,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   };
 
   const isTouchDrawingTool =
+    activeTool === 'patch-text' ||
     activeTool === 'freehand' ||
     activeTool === 'highlight' ||
     activeTool === 'underline' ||
@@ -447,6 +450,58 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             );
             onSnapshotCaptured(snap.toDataURL('image/png'));
           }
+        } else if (activeTool === 'patch-text') {
+          // Instant background-matched cover & rewrite without needing OCR!
+          let sampledBg = '#ffffff';
+          let sampledFg = '#111827';
+          if (canvasRef.current) {
+            const c = canvasRef.current;
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            if (ctx) {
+              try {
+                const sx = Math.max(0, Math.floor(rx * c.width));
+                const sy = Math.max(0, Math.floor(ry * c.height));
+                const sw = Math.max(2, Math.min(c.width - sx, Math.ceil(rw * c.width)));
+                const sh = Math.max(2, Math.min(c.height - sy, Math.ceil(rh * c.height)));
+                const data = ctx.getImageData(sx, sy, sw, sh).data;
+                let lr = 0, lg = 0, lb = 0, lc = 0;
+                let dr = 0, dg = 0, db = 0, dc = 0;
+                for (let i = 0; i < data.length; i += 16) {
+                  const r = data[i], g = data[i + 1], b = data[i + 2];
+                  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                  if (lum >= 185) { lr += r; lg += g; lb += b; lc++; }
+                  else if (lum < 110) { dr += r; dg += g; db += b; dc++; }
+                }
+                const toHex = (r: number, g: number, b: number) =>
+                  '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+                if (lc > 0) sampledBg = toHex(lr / lc, lg / lc, lb / lc);
+                if (dc > 0) sampledFg = toHex(dr / dc, dg / dc, db / dc);
+              } catch {
+                // Keep defaults
+              }
+            }
+          }
+          const newPatchId = `patch-${pageIndex}-${Date.now()}`;
+          const fontSizePt = Math.max(5, Math.min(28, Math.round(rh * basePageSize.height * 0.72 * 10) / 10));
+          onCreateNativeBlock({
+            id: newPatchId,
+            pageIndex,
+            originalText: '',
+            currentText: '',
+            x: rx,
+            y: ry,
+            width: Math.max(0.02, rw),
+            height: Math.max(0.012, rh),
+            fontSizePt,
+            fontFamily: 'sans',
+            color: sampledFg,
+            bgColor: sampledBg,
+            bold: false,
+            italic: false,
+            isModified: true,
+            isDeleted: false,
+          });
+          setEditingBlockId(newPatchId);
         } else if (activeTool === 'crop') {
           onCropPage(pageIndex, { x: rx, y: ry, width: rw, height: rh });
         } else if (activeTool === 'line' || activeTool === 'arrow') {
@@ -566,7 +621,13 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 
   return (
     <div className="relative flex flex-col items-center mb-6">
-      {/* Contextual Guidance Banner when Native Text Edit Mode is active */}
+      {/* Contextual Guidance Banner when Native Text Edit or Patch Zone Mode is active */}
+      {activeTool === 'patch-text' && (
+        <div className="w-full max-w-full mb-2 px-3 py-1.5 rounded-xl bg-emerald-600/12 border border-emerald-500/35 text-[11px] text-app-text">
+          <strong className="text-emerald-700">Corregir Zona (Sin OCR):</strong> Arrastra un rectángulo sobre cualquier cifra o palabra del PDF para cubrirla con su color de fondo exacto y reescribirla al instante.
+        </div>
+      )}
+
       {activeTool === 'edit-native-text' && (
         <div className="w-full max-w-full mb-2 px-3 py-1.5 rounded-xl bg-indigo-600/12 border border-indigo-500/35 text-[11px] text-app-text flex flex-wrap items-center justify-between gap-2">
           {nativeBlocks.length > 0 ? (
@@ -728,8 +789,9 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   top: `${blk.y * 100}%`,
                   width: `${blk.width * 100}%`,
                   height: `${blk.height * 100}%`,
+                  backgroundColor: blk.bgColor || '#ffffff',
                 }}
-                className="absolute bg-white pointer-events-none"
+                className="absolute pointer-events-none"
               />
             );
           }
@@ -738,28 +800,29 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             <div
               key={blk.id}
               onClick={(e) => {
-                if (activeTool === 'edit-native-text') {
+                if (activeTool === 'edit-native-text' || activeTool === 'patch-text') {
                   e.stopPropagation();
                   setEditingBlockId(blk.id);
                 }
               }}
               onPointerDown={(e) => {
-                if (activeTool === 'edit-native-text') {
+                if (activeTool === 'edit-native-text' || activeTool === 'patch-text') {
                   e.stopPropagation();
                 }
               }}
               style={{
                 left: `${blk.x * 100}%`,
                 top: `${blk.y * 100}%`,
-                minWidth: `${Math.max(blk.width * 100, activeTool === 'edit-native-text' ? 4 : 0)}%`,
-                minHeight: `${Math.max(blk.height * 100, activeTool === 'edit-native-text' ? 1.8 : 0)}%`,
+                minWidth: `${Math.max(blk.width * 100, activeTool === 'edit-native-text' ? 2.5 : 0)}%`,
+                minHeight: `${Math.max(blk.height * 100, activeTool === 'edit-native-text' ? 1.4 : 0)}%`,
+                backgroundColor: blk.isModified || blk.isDeleted ? blk.bgColor || '#ffffff' : undefined,
               }}
-              className={`absolute transition-all ${
+              className={`absolute transition-all flex items-center ${
                 isEditingThis
-                  ? 'bg-white ring-2 ring-indigo-600 z-30 shadow-md rounded-xs'
+                  ? 'ring-2 ring-indigo-600 z-30 shadow-md rounded-xs'
                   : blk.isModified || blk.isDeleted
-                    ? 'bg-white ring-1 ring-emerald-500/60 hover:ring-indigo-500 z-10'
-                    : 'bg-indigo-500/10 ring-1 ring-indigo-500/45 hover:bg-indigo-500/20 hover:ring-indigo-600 rounded-xs cursor-pointer z-10'
+                    ? 'ring-1 ring-emerald-500/50 hover:ring-indigo-500 z-10'
+                    : 'bg-indigo-500/10 ring-1 ring-indigo-500/40 hover:bg-indigo-500/20 hover:ring-indigo-600 rounded-xs cursor-pointer z-10'
               }`}
               title={activeTool === 'edit-native-text' ? `Toca para editar: "${blk.currentText}"` : undefined}
             >

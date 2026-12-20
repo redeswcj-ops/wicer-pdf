@@ -1731,6 +1731,15 @@ export const App: React.FC = () => {
                             });
                           }
                         }}
+                        onCreateNativeBlock={(newBlock: NativeTextBlock) => {
+                          updateActiveTab(
+                            (t) => ({
+                              ...t,
+                              nativeTextBlocks: [...t.nativeTextBlocks, newBlock],
+                            }),
+                            'Corregir zona de texto'
+                          );
+                        }}
                         onAddObject={(obj) => {
                           updateActiveTab((t) => ({ ...t, objects: [...t.objects, obj] }), `Añadir ${obj.kind}`);
                         }}
@@ -2117,25 +2126,32 @@ export const App: React.FC = () => {
             currentText: ln.text,
             x: ln.x,
             y: ln.y,
-            width: Math.max(0.05, ln.width),
-            height: Math.max(0.016, ln.height),
-            fontSizePt: 10.5,
+            width: Math.max(0.015, ln.width),
+            height: Math.max(0.009, ln.height),
+            fontSizePt: ln.fontSizePt,
             fontFamily: 'sans',
-            color: '#111827',
+            color: ln.textColor || '#111827',
+            bgColor: ln.bgColor || '#ffffff',
             bold: false,
             italic: false,
-            isModified: true,
+            // CRITICAL: Keep isModified = false so the original PDF appearance stays 100% untouched until a user edits a specific cell!
+            isModified: false,
             isDeleted: false,
           }));
           updateActiveTab(
             (t) => ({
               ...t,
-              nativeTextBlocks: [...t.nativeTextBlocks, ...injectedBlocks],
+              nativeTextBlocks: [
+                ...t.nativeTextBlocks.filter((b) => !(b.pageIndex === res.pageIndex && b.id.startsWith('ocr-'))),
+                ...injectedBlocks,
+              ],
             }),
-            `OCR inyectado (${injectedBlocks.length} líneas)`
+            `Capa OCR invisible (${injectedBlocks.length} bloques)`
           );
           setActiveTool('edit-native-text');
-          showToast(`${injectedBlocks.length} líneas OCR convertidas en texto editable sobre la página.`);
+          showToast(
+            `${injectedBlocks.length} bloques reconocidos sin alterar el diseño. Toca solo el dato que quieras cambiar.`
+          );
         }}
         onMovePage={async (from, to) => {
           if (!activeTab) return;

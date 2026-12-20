@@ -13,6 +13,7 @@ export type ToolId =
   | 'hand'
   | 'select'
   | 'edit-native-text'
+  | 'patch-text'
   | 'add-text'
   | 'add-image'
   | 'highlight'
@@ -83,6 +84,7 @@ export interface NativeTextBlock {
   fontSizePt: number;
   fontFamily: 'sans' | 'serif' | 'mono';
   color: string;
+  bgColor?: string;
   bold: boolean;
   italic: boolean;
   isModified: boolean;

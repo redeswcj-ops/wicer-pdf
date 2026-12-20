@@ -520,7 +520,7 @@ export async function compileFinalPdfBytes(
           (b) => b.pageIndex === p && (b.isModified || b.isDeleted)
         );
         for (const edit of pageNativeEdits) {
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = edit.bgColor || '#ffffff';
           ctx.fillRect(
             edit.x * canvas.width - 2,
             edit.y * canvas.height - 2,
@@ -591,13 +591,14 @@ export async function compileFinalPdfBytes(
     const boxH = blk.height * ph;
     const pdfY = ph - (blk.y + blk.height) * ph;
 
-    // Whiteout mask over original PDF text
+    // Match original background color (white or tinted/gray table cell)
+    const bgRgb = hexToRgbNormalized(blk.bgColor || '#ffffff');
     page.drawRectangle({
-      x: Math.max(0, pdfX - 1.5),
-      y: Math.max(0, pdfY - 1.5),
-      width: blk.width * pw + 4,
-      height: boxH + 3,
-      color: rgb(1, 1, 1),
+      x: Math.max(0, pdfX - 1),
+      y: Math.max(0, pdfY - 1),
+      width: blk.width * pw + 2,
+      height: boxH + 2,
+      color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
     });
 
     if (!blk.isDeleted && blk.currentText.trim()) {

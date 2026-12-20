@@ -265,7 +265,77 @@ export interface OcrPageResult {
     y: number;
     width: number;
     height: number;
+    fontSizePt: number;
+    bgColor: string;
+    textColor: string;
   }>;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return (
+    '#' +
+    [r, g, b]
+      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+/**
+ * Samples the median light background color around a bounding box perimeter
+ * so editing a cell on a shaded gray/tinted table preserves the exact original background.
+ */
+function sampleBoxColors(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  cw: number,
+  ch: number
+): { bgColor: string; textColor: string } {
+  const sx = Math.max(0, Math.floor(x0 - 2));
+  const sy = Math.max(0, Math.floor(y0 - 2));
+  const sw = Math.max(2, Math.min(cw - sx, Math.ceil(x1 - x0 + 4)));
+  const sh = Math.max(2, Math.min(ch - sy, Math.ceil(y1 - y0 + 4)));
+
+  try {
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+    let lightR = 0,
+      lightG = 0,
+      lightB = 0,
+      lightCount = 0;
+    let darkR = 0,
+      darkG = 0,
+      darkB = 0,
+      darkCount = 0;
+
+    // Sample pixels to find dominant background (brightest 40%) and foreground ink (darkest)
+    for (let i = 0; i < data.length; i += 16) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (lum >= 185) {
+        lightR += r;
+        lightG += g;
+        lightB += b;
+        lightCount++;
+      } else if (lum < 110) {
+        darkR += r;
+        darkG += g;
+        darkB += b;
+        darkCount++;
+      }
+    }
+
+    const bgColor =
+      lightCount > 0 ? rgbToHex(lightR / lightCount, lightG / lightCount, lightB / lightCount) : '#ffffff';
+    const textColor =
+      darkCount > 0 ? rgbToHex(darkR / darkCount, darkG / darkCount, darkB / darkCount) : '#111827';
+    return { bgColor, textColor };
+  } catch {
+    return { bgColor: '#ffffff', textColor: '#111827' };
+  }
 }
 
 export async function runLocalOcrOnPdfPage(
@@ -274,42 +344,105 @@ export async function runLocalOcrOnPdfPage(
   lang: 'spa' | 'eng' | 'spa+eng',
   onProgress?: (pct: number, status: string) => void
 ): Promise<OcrPageResult> {
-  onProgress?.(5, 'Renderizando página en alta resolución...');
+  onProgress?.(5, 'Renderizando página a alta resolución (300+ DPI)...');
   const proxy = await loadPdfProxy(pdfBytes);
   const page = await proxy.getPage(pageIndex + 1);
-  const vp = page.getViewport({ scale: 2.0 });
+  const baseVp = page.getViewport({ scale: 1 });
+  // 3.2x scale gives crisp recognition even on tiny 5pt-7pt invoice/table cells
+  const renderScale = 3.2;
+  const vp = page.getViewport({ scale: renderScale });
+
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(vp.width);
   canvas.height = Math.floor(vp.height);
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
 
-  onProgress?.(15, 'Iniciando motor WebAssembly Tesseract OCR...');
+  onProgress?.(18, 'Iniciando motor OCR multilingüe de precisión...');
   const worker = await createWorker(lang, 1, {
     logger: (m) => {
       if (typeof m.progress === 'number') {
-        onProgress?.(Math.min(98, Math.round(15 + m.progress * 83)), m.status || 'Reconociendo texto...');
+        onProgress?.(Math.min(96, Math.round(18 + m.progress * 78)), m.status || 'Reconociendo celdas y texto...');
       }
     },
   });
 
   try {
     const ret = await worker.recognize(canvas);
-    const lines = (ret.data.lines || []).map((ln) => ({
-      text: ln.text.trim(),
-      x: ln.bbox.x0 / canvas.width,
-      y: ln.bbox.y0 / canvas.height,
-      width: (ln.bbox.x1 - ln.bbox.x0) / canvas.width,
-      height: (ln.bbox.y1 - ln.bbox.y0) / canvas.height,
-    }));
-    onProgress?.(100, 'OCR completado.');
+
+    // Group words into table-cell-aware phrases (so columns stay separate and never overwrite table borders!)
+    const rawWords = (ret.data.words || [])
+      .filter((w) => {
+        const txt = (w.text || '').trim();
+        if (!txt) return false;
+        // Filter out random border-line artifacts / ultra-low confidence noise
+        if (w.confidence < 32 && txt.length <= 2) return false;
+        if (/^[|_\-+=~`]+$/.test(txt)) return false;
+        return true;
+      })
+      .map((w) => ({
+        text: w.text.trim(),
+        x0: w.bbox.x0,
+        y0: w.bbox.y0,
+        x1: w.bbox.x1,
+        y1: w.bbox.y1,
+        h: Math.max(4, w.bbox.y1 - w.bbox.y0),
+      }))
+      .sort((a, b) => (Math.abs(a.y0 - b.y0) > Math.min(a.h, b.h) * 0.6 ? a.y0 - b.y0 : a.x0 - b.x0));
+
+    interface GroupedPhrase {
+      text: string;
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      h: number;
+    }
+
+    const phrases: GroupedPhrase[] = [];
+    for (const w of rawWords) {
+      const prev = phrases[phrases.length - 1];
+      const sameLine = prev && Math.abs((prev.y0 + prev.y1) / 2 - (w.y0 + w.y1) / 2) <= Math.max(prev.h, w.h) * 0.65;
+      const horizontalGap = prev ? w.x0 - prev.x1 : Infinity;
+      // Keep separate table columns apart: only merge words separated by normal space (< 1.5x char height)
+      const maxSpaceGap = prev ? Math.max(prev.h, w.h) * 1.45 : 0;
+
+      if (prev && sameLine && horizontalGap >= -prev.h * 0.3 && horizontalGap <= maxSpaceGap) {
+        prev.text = `${prev.text} ${w.text}`;
+        prev.x1 = Math.max(prev.x1, w.x1);
+        prev.y0 = Math.min(prev.y0, w.y0);
+        prev.y1 = Math.max(prev.y1, w.y1);
+        prev.h = Math.max(prev.h, w.h);
+      } else {
+        phrases.push({ ...w });
+      }
+    }
+
+    const lines = phrases.map((ph) => {
+      const normH = (ph.y1 - ph.y0) / canvas.height;
+      const realFontSizePt = Math.max(4.5, Math.min(36, Math.round(normH * baseVp.height * 0.82 * 10) / 10));
+      const { bgColor, textColor } = sampleBoxColors(ctx, ph.x0, ph.y0, ph.x1, ph.y1, canvas.width, canvas.height);
+
+      return {
+        text: ph.text,
+        x: Math.max(0, ph.x0 / canvas.width),
+        y: Math.max(0, ph.y0 / canvas.height),
+        width: Math.min(1, Math.max(0.012, (ph.x1 - ph.x0) / canvas.width)),
+        height: Math.min(0.25, Math.max(0.008, normH)),
+        fontSizePt: realFontSizePt,
+        bgColor,
+        textColor,
+      };
+    });
+
+    onProgress?.(100, `OCR completado (${lines.length} bloques/celdas listos sin alterar el diseño).`);
     return {
       pageIndex,
       text: ret.data.text,
       confidence: Math.round(ret.data.confidence || 0),
-      lines: lines.filter((l) => l.text.length > 0),
+      lines,
     };
   } finally {
     await worker.terminate();
