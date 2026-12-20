@@ -11,6 +11,7 @@ import {
   Eye,
   FilePlus2,
   FileSpreadsheet,
+  FileStack,
   FileText,
   FolderOpen,
   FormInput,
@@ -82,7 +83,6 @@ interface RibbonToolbarProps {
   onMergeFilePicker: () => void;
   onImagesToPdfPicker: () => void;
   onCreateTemplate: (tpl: 'blank' | 'invoice' | 'nda' | 'grid') => void;
-  onLoadDemoSuite: () => void;
   ribbonTab: RibbonTabId;
   setRibbonTab: (t: RibbonTabId) => void;
   activeTool: ToolId;
@@ -107,6 +107,8 @@ interface RibbonToolbarProps {
   onAutoScanPii: () => void;
   onApplyAllRedactions: () => void;
   onOpenRightPanel: (panel: RightPanelId) => void;
+  onToggleMobileLeftPanel: () => void;
+  onToggleMobileRightPanel: () => void;
   onOpenModal: (
     modal:
       | 'signature'
@@ -171,7 +173,6 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onMergeFilePicker,
   onImagesToPdfPicker,
   onCreateTemplate,
-  onLoadDemoSuite,
   ribbonTab,
   setRibbonTab,
   activeTool,
@@ -196,6 +197,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onAutoScanPii,
   onApplyAllRedactions,
   onOpenRightPanel,
+  onToggleMobileLeftPanel,
+  onToggleMobileRightPanel,
   onOpenModal,
   onExportPdf,
   onExportWord,
@@ -261,42 +264,44 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
 
   return (
     <header className="bg-app-panel border-b border-app-border select-none z-30 shadow-2xs">
-      {/* Top Bar: Brand + Inicio Tab + Open Document Tabs + Quick Global Controls */}
-      <div className="flex items-center justify-between px-3 pt-1.5 pb-1 bg-app-topbar border-b border-app-border gap-2">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* Top Bar: Brand + Inicio Tab + Open Document Tabs + Quick Global Controls (Mobile-Safe!) */}
+      <div className="flex items-center justify-between px-2 sm:px-3 pt-1.5 pb-1 bg-app-topbar border-b border-app-border gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={onSelectHome}
-            className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-teal-600 text-white font-bold text-xs tracking-wide shrink-0 shadow-xs hover:opacity-95 transition-opacity"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-teal-600 text-white font-bold text-xs tracking-wide shrink-0 shadow-xs hover:opacity-95 transition-opacity"
             title="Ir a la Página de Inicio de WICER PDF"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>WICER PDF</span>
+            <span className="hidden sm:inline">WICER PDF</span>
+            <span className="sm:hidden">WICER</span>
           </button>
 
           {/* Persistent Inicio Tab */}
           <button
             type="button"
             onClick={onSelectHome}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg text-xs border-t border-x transition-colors shrink-0 ${
+            className={`flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-t-lg text-xs border-t border-x transition-colors shrink-0 ${
               isHomeActive
                 ? 'bg-app-panel text-indigo-600 border-app-border font-bold'
                 : 'bg-transparent text-app-sec border-transparent hover:bg-app-hover hover:text-app-text font-medium'
             }`}
+            title="Página de Inicio"
           >
             <Home className="w-3.5 h-3.5" />
-            <span>Inicio</span>
+            <span className="hidden xs:inline sm:inline">Inicio</span>
           </button>
 
           {/* Open Document Multi-Tabs (ALL closeable, even the last one!) */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+          <div className="flex items-center gap-1 shrink-0 py-0.5">
             {tabs.map((t) => {
               const isAct = !isHomeActive && activeTab?.id === t.id;
               return (
                 <div
                   key={t.id}
                   onClick={() => onSelectDocTab(t.id)}
-                  className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t border-x transition-colors max-w-[215px] ${
+                  className={`group flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t border-x transition-colors max-w-[125px] sm:max-w-[215px] ${
                     isAct
                       ? 'bg-app-panel text-app-text border-app-border font-semibold shadow-2xs'
                       : 'bg-app-card/60 text-app-sec border-transparent hover:bg-app-hover hover:text-app-text'
@@ -310,7 +315,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                       e.stopPropagation();
                       onCloseDocTab(t.id);
                     }}
-                    className="p-0.5 rounded opacity-65 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-600 transition-colors"
+                    className="p-0.5 rounded opacity-70 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-600 transition-colors shrink-0"
                     title="Cerrar documento"
                   >
                     <X className="w-3 h-3" />
@@ -322,29 +327,62 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenFilePicker}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
               title="Abrir PDF local"
             >
               <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Abrir</span>
+              <span className="hidden sm:inline">Abrir</span>
             </button>
 
             <button
               type="button"
               onClick={() => onCreateTemplate('blank')}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
               title="Crear PDF en blanco"
             >
               <FilePlus2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="hidden sm:inline">Nuevo</span>
+              <span>Nuevo</span>
             </button>
           </div>
         </div>
 
-        {/* Right Global Controls: Theme Switcher, Zoom, Undo/Redo, Search, Command Palette, Save PDF */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Pleasant Theme Selector */}
-          <div className="flex items-center gap-1 bg-app-panel border border-app-border rounded-md px-1.5 py-0.5">
+        {/* Right Global Controls: Compact on Mobile, Full on Desktop */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Mobile Quick Drawer Buttons (Pages & AI) when viewing a PDF */}
+          {activeTab && !isHomeActive && (
+            <div className="flex lg:hidden items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleMobileLeftPanel}
+                className="p-1.5 rounded-md bg-app-panel border border-app-border text-app-sec hover:text-app-text"
+                title="Abrir/Cerrar Páginas y Marcadores"
+              >
+                <FileStack className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMobileRightPanel}
+                className="p-1.5 rounded-md bg-app-panel border border-app-border text-indigo-600"
+                title="Abrir/Cerrar Panel IA, Tablas y P2P"
+              >
+                <Bot className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Theme Switcher: Icon cycle on mobile, Select dropdown on md+ */}
+          <button
+            type="button"
+            onClick={() =>
+              onChangeTheme(uiTheme === 'daylight' ? 'sand' : uiTheme === 'sand' ? 'twilight' : 'daylight')
+            }
+            className="md:hidden p-1.5 rounded-md bg-app-panel border border-app-border text-indigo-600"
+            title="Cambiar tema de color"
+          >
+            <Palette className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="hidden md:flex items-center gap-1 bg-app-panel border border-app-border rounded-md px-1.5 py-0.5">
             <Palette className="w-3.5 h-3.5 text-indigo-600" />
             <select
               value={uiTheme}
@@ -364,7 +402,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                 type="button"
                 disabled={!canUndo}
                 onClick={onUndo}
-                className="p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
+                className="hidden sm:inline-flex p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
                 title="Deshacer (Ctrl+Z)"
               >
                 <Undo2 className="w-4 h-4" />
@@ -373,14 +411,14 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                 type="button"
                 disabled={!canRedo}
                 onClick={onRedo}
-                className="p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
+                className="hidden sm:inline-flex p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
                 title="Rehacer (Ctrl+Y)"
               >
                 <Redo2 className="w-4 h-4" />
               </button>
 
-              {/* Always-visible Global Zoom Controls */}
-              <div className="hidden sm:flex items-center bg-app-panel border border-app-border rounded-md px-1 py-0.5 gap-0.5">
+              {/* Always-visible Global Zoom Controls (Desktop) */}
+              <div className="hidden md:flex items-center bg-app-panel border border-app-border rounded-md px-1 py-0.5 gap-0.5">
                 <button
                   type="button"
                   onClick={() => onZoomChange(Math.max(0.25, Math.round((activeTab.zoom - 0.15) * 100) / 100))}
@@ -424,7 +462,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             <button
               type="button"
               onClick={onInstallPwa}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium shadow-2xs"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium shadow-2xs"
               title="Instalar WICER PDF en el Escritorio de Windows (App Offline PWA)"
             >
               <MonitorDown className="w-3.5 h-3.5" />
@@ -437,7 +475,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenRightPanel('collab')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors ${
                   isCollabConnected
                     ? 'bg-emerald-500/15 border-emerald-500 text-emerald-700 font-semibold'
                     : 'bg-app-panel hover:bg-app-hover text-app-text border-app-border'
@@ -451,7 +489,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenModal('command')}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs bg-app-panel hover:bg-app-hover text-app-text border border-app-border"
+                className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs bg-app-panel hover:bg-app-hover text-app-text border border-app-border"
                 title="Paleta de Comandos Rápida (Ctrl+K)"
               >
                 <Zap className="w-3.5 h-3.5 text-amber-500" />
@@ -461,10 +499,11 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => onExportPdf({ burnPermanentRedactions: true })}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs"
+                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs"
+                title="Exportar PDF"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Exportar PDF</span>
+                <span className="hidden sm:inline">Exportar PDF</span>
               </button>
             </>
           )}
@@ -873,11 +912,6 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
                   badge="LIVE"
                 />
                 <Divider />
-                <ToolBtn
-                  onClick={() => onLoadDemoSuite()}
-                  icon={<Sparkles className="w-4 h-4 text-indigo-600" />}
-                  label="Abrir Demo 4 Págs"
-                />
                 <ToolBtn
                   onClick={() => onOpenModal('rsvp')}
                   icon={<Zap className="w-4 h-4 text-amber-500" />}

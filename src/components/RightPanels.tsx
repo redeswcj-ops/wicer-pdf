@@ -190,7 +190,12 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
   };
 
   return (
-    <aside className="w-80 lg:w-96 h-full bg-app-panel border-l border-app-border flex flex-col shrink-0 z-20">
+    <>
+      <div
+        onClick={() => setPanel('none')}
+        className="fixed inset-0 bg-slate-900/35 z-30 lg:hidden"
+      />
+      <aside className="fixed inset-y-0 right-0 z-40 w-[86vw] max-w-sm shadow-2xl lg:static lg:shadow-none lg:w-80 xl:w-96 h-full bg-app-panel border-l border-app-border flex flex-col shrink-0">
       {/* Right Drawer Top Tabs + Close */}
       <div className="flex items-center justify-between px-3 py-2 bg-app-topbar border-b border-app-border">
         <div className="flex items-center gap-1">
@@ -873,6 +878,7 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
           )}
         </div>
       )}
-    </aside>
+      </aside>
+    </>
   );
 };

@@ -14,6 +14,7 @@ import {
   RotateCw,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import { DocumentTab, LeftPanelId, PdfOverlayObject } from '../types/pdf';
 import { renderPdfPageToDataUrl } from '../services/pdfEngine';
@@ -86,7 +87,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const uniqueLayers = Array.from(new Set(tab.objects.map((o) => o.layerName || 'General')));
 
   return (
-    <aside className="flex h-full bg-app-panel border-r border-app-border shrink-0 z-20">
+    <>
+      {panel !== 'none' && (
+        <div
+          onClick={() => setPanel('none')}
+          className="fixed inset-0 bg-slate-900/35 z-30 lg:hidden"
+        />
+      )}
+      <aside
+        className={`${
+          panel === 'none'
+            ? 'hidden lg:flex'
+            : 'fixed inset-y-0 left-0 z-40 flex shadow-2xl lg:static lg:shadow-none'
+        } h-full bg-app-panel border-r border-app-border shrink-0`}
+      >
       {/* Vertical Rail */}
       <div className="w-11 flex flex-col items-center py-2 gap-2 bg-app-topbar border-r border-app-border">
         {navItems.map((item) => {
@@ -119,6 +133,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <>
               <div className="px-3 py-2.5 border-b border-app-border flex items-center justify-between">
                 <span className="text-xs font-bold text-app-text">Páginas ({tab.pageCount})</span>
+                <button
+                  type="button"
+                  onClick={() => setPanel('none')}
+                  className="p-1 text-app-muted hover:text-app-text rounded lg:hidden"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-3">
                 {Array.from({ length: tab.pageCount }).map((_, idx) => {
@@ -373,6 +394,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           )}
         </div>
       )}
-    </aside>
+      </aside>
+    </>
   );
 };

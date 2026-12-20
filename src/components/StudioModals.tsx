@@ -31,7 +31,6 @@ import {
 } from '../types/pdf';
 import { removeWhiteBackgroundFromSignature } from '../services/securityAndPii';
 import { PageDiffReport, compareTwoPdfs } from '../services/aecAndCompare';
-import { generateDemoCorporatePdf } from '../services/demoPdfGenerator';
 import {
   OcrPageResult,
   createPdfFromMarkdownText,
@@ -415,20 +414,8 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
 
           <div className="p-4 border-b border-app-border flex flex-wrap items-center justify-between gap-3 bg-app-panel">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  const v2 = await generateDemoCorporatePdf('v2');
-                  await runCompareWithBytes(v2);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Comparar contra Demo Versión 2.0 (1 Clic)</span>
-              </button>
-
-              <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app-card hover:bg-app-hover text-app-text text-xs font-medium cursor-pointer border border-app-border">
-                <Upload className="w-3.5 h-3.5 text-indigo-600" />
+              <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer shadow-2xs">
+                <Upload className="w-3.5 h-3.5" />
                 <span>Subir Segundo PDF (Versión B)</span>
                 <input
                   type="file"
@@ -490,7 +477,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
             ) : diffReports.length === 0 ? (
               <div className="py-14 text-center text-app-sec text-xs space-y-2">
                 <p>
-                  Selecciona un segundo archivo PDF o pulsa <strong>"Comparar contra Demo Versión 2.0"</strong> para ver el motor Diff en acción.
+                  Pulsa <strong>"Subir Segundo PDF (Versión B)"</strong> para comparar el documento actual con otra versión.
                 </p>
                 <p className="text-app-muted">
                   Detecta modificaciones numéricas, cláusulas contractuales alteradas y cambios geométricos en planos AEC.

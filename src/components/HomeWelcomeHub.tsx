@@ -36,7 +36,6 @@ interface HomeWelcomeHubProps {
   onImagesToPdfPicker: () => void;
   onCreateTemplate: (tpl: 'blank' | 'invoice' | 'nda' | 'grid') => void;
   onOpenMarkdownCreator: () => void;
-  onLoadDemoSuite: () => void;
   onLaunchQuickWorkflow: (opts: { ribbon: RibbonTabId; tool?: ToolId; modal?: 'ocr' | 'signature' | 'compare' }) => void;
   uiTheme: UiTheme;
   onChangeTheme: (t: UiTheme) => void;
@@ -55,7 +54,6 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   onImagesToPdfPicker,
   onCreateTemplate,
   onOpenMarkdownCreator,
-  onLoadDemoSuite,
   onLaunchQuickWorkflow,
   uiTheme,
   onChangeTheme,
@@ -213,11 +211,10 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onLoadDemoSuite}
+                  onClick={onImagesToPdfPicker}
                   className="py-1.5 px-2.5 rounded-lg bg-app-panel hover:bg-app-hover border border-app-border text-xs font-medium text-app-text flex items-center justify-center gap-1"
-                  title="Abrir documento de demostración de 4 páginas (contrato, finanzas, plano AEC y formulario)"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Demo 4 Págs
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-600" /> Fotos a PDF
                 </button>
               </div>
             </div>
@@ -391,12 +388,12 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
 
               <button
                 type="button"
-                onClick={onLoadDemoSuite}
-                className="p-3 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/15 border border-indigo-500/25 text-left space-y-1"
+                onClick={() => onLaunchQuickWorkflow({ ribbon: 'measure', modal: 'compare' })}
+                className="p-3 rounded-xl bg-app-card hover:bg-app-hover border border-app-border text-left space-y-1"
               >
-                <GitCompare className="w-4 h-4 text-indigo-600" />
-                <div className="font-semibold text-app-text">Dossier Demo Pro</div>
-                <div className="text-[11px] text-app-sec">4 págs para probar todo</div>
+                <GitCompare className="w-4 h-4 text-teal-600" />
+                <div className="font-semibold text-app-text">Comparar PDFs</div>
+                <div className="text-[11px] text-app-muted">Detecta diferencias</div>
               </button>
             </div>
           </div>

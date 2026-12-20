@@ -34,7 +34,7 @@ import {
   UiTheme,
   WatermarkConfig,
 } from './types/pdf';
-import { generateDemoCorporatePdf, generateTemplatePdf } from './services/demoPdfGenerator';
+import { generateTemplatePdf } from './services/demoPdfGenerator';
 import {
   autoDetectFlatFormFields,
   compileFinalPdfBytes,
@@ -163,8 +163,12 @@ export const App: React.FC = () => {
   const [activeStamp, setActiveStamp] = useState<StampPreset>('APROBADO');
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
 
-  const [leftPanel, setLeftPanel] = useState<LeftPanelId>('thumbnails');
-  const [rightPanel, setRightPanel] = useState<RightPanelId>('ai');
+  const [leftPanel, setLeftPanel] = useState<LeftPanelId>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'thumbnails' : 'none'
+  );
+  const [rightPanel, setRightPanel] = useState<RightPanelId>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1280 ? 'ai' : 'none'
+  );
   const [activeModal, setActiveModal] = useState<ActiveModalType>('none');
   const [encryptModalOpen, setEncryptModalOpen] = useState(false);
 
@@ -301,13 +305,18 @@ export const App: React.FC = () => {
 
       setPdfProxies((prev) => ({ ...prev, [id]: proxy }));
 
+      const initialZoom =
+        typeof window !== 'undefined' && window.innerWidth < 768
+          ? Math.max(0.45, Math.min(1.0, Math.round(((window.innerWidth - 28) / 595.28) * 100) / 100))
+          : 1.12;
+
       return {
         id,
         name,
         pdfBytes: bytes,
         pageCount: proxy.numPages,
         currentPage: 0,
-        zoom: 1.12,
+        zoom: initialZoom,
         viewMode: 'continuous',
         readingFilter: 'normal',
         bionicReading: false,
@@ -1070,15 +1079,6 @@ export const App: React.FC = () => {
         run: () => setUiTheme('twilight'),
       },
       {
-        id: 'open-demo',
-        label: 'Abrir Dossier Corporativo Demo de 4 Páginas',
-        category: 'Inicio',
-        run: async () => {
-          const bytes = await generateDemoCorporatePdf('v1');
-          await openNewTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', bytes);
-        },
-      },
-      {
         id: 'encrypt-aes',
         label: 'Cifrar con Contraseña PDF / Cápsula AES-256-GCM',
         category: 'Seguridad AES-256',
@@ -1338,10 +1338,6 @@ export const App: React.FC = () => {
           const { name, bytes } = await generateTemplatePdf(tpl);
           await openNewTabFromBytes(name, bytes);
         }}
-        onLoadDemoSuite={async () => {
-          const bytes = await generateDemoCorporatePdf('v1');
-          await openNewTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', bytes);
-        }}
         ribbonTab={ribbonTab}
         setRibbonTab={setRibbonTab}
         activeTool={activeTool}
@@ -1397,7 +1393,18 @@ export const App: React.FC = () => {
         }}
         onAutoScanPii={handleAutoScanPii}
         onApplyAllRedactions={handleApplyAllRedactions}
-        onOpenRightPanel={(p) => setRightPanel(p)}
+        onOpenRightPanel={(p) => {
+          if (window.innerWidth < 1024) setLeftPanel('none');
+          setRightPanel(p);
+        }}
+        onToggleMobileLeftPanel={() => {
+          setRightPanel('none');
+          setLeftPanel((cur) => (cur === 'none' ? 'thumbnails' : 'none'));
+        }}
+        onToggleMobileRightPanel={() => {
+          setLeftPanel('none');
+          setRightPanel((cur) => (cur === 'none' ? 'ai' : 'none'));
+        }}
         onOpenModal={(m) => setActiveModal(m)}
         onExportPdf={handleExportPdf}
         onExportWord={async () => {
@@ -1486,10 +1493,6 @@ export const App: React.FC = () => {
             await openNewTabFromBytes(name, bytes);
           }}
           onOpenMarkdownCreator={() => setActiveModal('markdown-create')}
-          onLoadDemoSuite={async () => {
-            const bytes = await generateDemoCorporatePdf('v1');
-            await openNewTabFromBytes('Dossier_Corporativo_NexaCorp_2026.pdf', bytes);
-          }}
           onLaunchQuickWorkflow={(opts) => {
             if (tabs.length > 0) {
               setActiveTabId(tabs[tabs.length - 1].id);
@@ -1633,7 +1636,7 @@ export const App: React.FC = () => {
             onMouseLeave={() => {
               handPanRef.current.active = false;
             }}
-            className={`flex-1 overflow-auto bg-app-canvas p-6 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''}`}
+            className={`flex-1 overflow-auto bg-app-canvas p-2.5 sm:p-6 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''}`}
           >
             {activeTab.viewMode === 'reflow' ? (
               <ReflowReaderView
@@ -1884,9 +1887,9 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom Foxit-Style Status Bar */}
-      <footer className="h-7 px-3 bg-app-topbar border-t border-app-border flex items-center justify-between text-[11px] text-app-sec select-none z-30">
-        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+      {/* Bottom Foxit-Style Status Bar (Mobile-Safe) */}
+      <footer className="h-8 sm:h-7 px-2 sm:px-3 bg-app-topbar border-t border-app-border flex items-center justify-between text-[11px] text-app-sec select-none z-30 gap-2">
+        <div className="hidden sm:flex items-center gap-3 overflow-x-auto no-scrollbar">
           <span className="flex items-center gap-1 text-emerald-600 font-semibold shrink-0">
             <Lock className="w-3 h-3" /> Zero-Cloud Local
           </span>
@@ -1963,7 +1966,7 @@ export const App: React.FC = () => {
                 step={5}
                 value={Math.round(activeTab.zoom * 100)}
                 onChange={(e) => setTabZoom(Number(e.target.value) / 100)}
-                className="w-20 sm:w-28 accent-indigo-600 cursor-pointer h-1.5"
+                className="hidden sm:inline-block w-20 sm:w-28 accent-indigo-600 cursor-pointer h-1.5"
                 title="Deslizador de Zoom (25% - 400%)"
               />
 
