@@ -100,6 +100,7 @@ import { ActiveModalType, StudioModals } from './components/StudioModals';
 import { ReflowReaderView } from './components/ReflowReaderView';
 import { PasswordEncryptModal } from './components/PasswordEncryptModal';
 import { HomeWelcomeHub } from './components/HomeWelcomeHub';
+import { applySeoHeadForPath, matchSeoRoute } from './services/seoRoutes';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -149,6 +150,9 @@ export const App: React.FC = () => {
   const [isInitializing, setIsInitializing] = useState(true);
   const [tabs, setTabs] = useState<DocumentTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>('home'); // 'home' shows HomeWelcomeHub!
+  const [currentSeoPath, setCurrentSeoPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [recentDocs, setRecentDocs] = useState<RecentDocEntry[]>([]);
   const [pdfProxies, setPdfProxies] = useState<Record<string, pdfjsLib.PDFDocumentProxy>>({});
 
@@ -234,6 +238,30 @@ export const App: React.FC = () => {
       );
     }
   }, [uiTheme]);
+
+  // Keep <title>, <meta description>, and <link canonical> in sync with dedicated SEO tool routes
+  useEffect(() => {
+    applySeoHeadForPath(currentSeoPath);
+  }, [currentSeoPath]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setCurrentSeoPath(window.location.pathname);
+      setActiveTabId('home');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateSeoPath = useCallback((path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setCurrentSeoPath(path);
+    setActiveTabId('home');
+  }, []);
+
+  const activeSeoRoute = useMemo(() => matchSeoRoute(currentSeoPath), [currentSeoPath]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -430,8 +458,9 @@ export const App: React.FC = () => {
         if (mounted && validTabs.length > 0) {
           setPdfProxies(proxyMap);
           setTabs(validTabs);
+          const landedOnSeoTool = Boolean(matchSeoRoute(window.location.pathname));
           setActiveTabId(
-            saved.activeTabId === 'home'
+            landedOnSeoTool || saved.activeTabId === 'home'
               ? 'home'
               : validTabs.some((t) => t.id === saved.activeTabId)
                 ? saved.activeTabId
@@ -1570,6 +1599,8 @@ export const App: React.FC = () => {
         <HomeWelcomeHub
           openTabs={tabs}
           recentDocs={recentDocs}
+          activeSeoRoute={activeSeoRoute}
+          onNavigateSeoPath={navigateSeoPath}
           onSelectOpenTab={(id) => setActiveTabId(id)}
           onOpenRecentDoc={async (entry) => {
             const existing = tabs.find((t) => t.name === entry.name);

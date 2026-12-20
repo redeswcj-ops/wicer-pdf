@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ChevronDown,
   Clock,
   Eraser,
   EyeOff,
@@ -11,6 +13,7 @@ import {
   FolderOpen,
   GitCompare,
   Hash,
+  HelpCircle,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -38,6 +41,7 @@ import {
   UiTheme,
 } from '../types/pdf';
 import { ActiveModalType } from './StudioModals';
+import { SEO_TOOL_ROUTES, SeoToolRoute } from '../services/seoRoutes';
 
 export interface QuickWorkflowOptions {
   ribbon: RibbonTabId;
@@ -52,6 +56,8 @@ export interface QuickWorkflowOptions {
 interface HomeWelcomeHubProps {
   openTabs: DocumentTab[];
   recentDocs: RecentDocEntry[];
+  activeSeoRoute: SeoToolRoute | null;
+  onNavigateSeoPath: (path: string) => void;
   onSelectOpenTab: (tabId: string) => void;
   onOpenRecentDoc: (entry: RecentDocEntry) => void;
   onRemoveRecentDoc: (name: string) => void;
@@ -95,6 +101,8 @@ const CATEGORIES: Array<{ id: ToolCategory; label: string }> = [
 export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   openTabs,
   recentDocs,
+  activeSeoRoute,
+  onNavigateSeoPath,
   onSelectOpenTab,
   onOpenRecentDoc,
   onRemoveRecentDoc,
@@ -331,13 +339,23 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
       const matchesCat = selectedCategory === 'all' || card.category === selectedCategory;
       if (!matchesCat) return false;
       if (!q) return true;
-      return (
+      const activeSeoCard = useMemo(
+    () => (activeSeoRoute ? toolCards.find((c) => c.id === activeSeoRoute.toolId) || null : null),
+    [activeSeoRoute, toolCards]
+  );
+
+  return (
         card.title.toLowerCase().includes(q) ||
         card.desc.toLowerCase().includes(q) ||
         card.keywords.includes(q)
       );
     });
   }, [toolCards, selectedCategory, searchQuery]);
+
+  const activeSeoCard = useMemo(
+    () => (activeSeoRoute ? toolCards.find((c) => c.id === activeSeoRoute.toolId) || null : null),
+    [activeSeoRoute, toolCards]
+  );
 
   return (
     <div className="flex-1 overflow-y-auto bg-app-canvas px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
@@ -401,22 +419,46 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
           <div className="absolute -left-20 -bottom-20 w-64 h-64 rounded-full bg-rose-500/8 blur-3xl pointer-events-none" />
 
           <div className="relative max-w-2xl mx-auto space-y-4">
+            {activeSeoRoute && (
+              <div className="flex justify-center">
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateSeoPath('/');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-app-card hover:bg-app-hover border border-app-border text-xs font-semibold text-app-sec hover:text-app-text transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Ver todas las herramientas
+                </a>
+              </div>
+            )}
+
             <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-app-text">
-              ¿Qué quieres hacer con tu PDF hoy?
+              {activeSeoRoute ? activeSeoRoute.h1 : '¿Qué quieres hacer con tu PDF hoy?'}
             </h1>
             <p className="text-xs sm:text-sm text-app-sec leading-relaxed">
-              Elige una herramienta abajo o abre directamente tu archivo. Todo se procesa en tu dispositivo, sin subir nada a internet y sin límites.
+              {activeSeoRoute
+                ? activeSeoRoute.subtitle
+                : 'Elige una herramienta abajo o abre directamente tu archivo. Todo se procesa en tu dispositivo, sin subir nada a internet y sin límites.'}
             </p>
 
             {/* Primary CTA + Quick Search */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={onOpenFilePicker}
+                onClick={() => {
+                  if (activeSeoCard) {
+                    activeSeoCard.run(shouldForcePick);
+                  } else {
+                    onOpenFilePicker();
+                  }
+                }}
                 className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-sm font-bold shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 shrink-0"
               >
                 <FolderOpen className="w-4 h-4" />
-                Seleccionar archivo PDF
+                {activeSeoRoute ? activeSeoRoute.ctaLabel : 'Seleccionar archivo PDF'}
               </button>
 
               <div className="relative flex-1 max-w-md">
@@ -666,6 +708,71 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        </section>
+
+        {/* Clean SEO FAQ & Direct Tool Links Footer */}
+        <section className="rounded-2xl bg-app-panel border border-app-border p-4 sm:p-6 space-y-5 shadow-2xs">
+          <div className="space-y-2">
+            <h2 className="text-sm font-bold text-app-text flex items-center gap-2">
+              <HelpCircle className="w-4 h-4 text-indigo-600" />
+              <span>Preguntas Frecuentes sobre WICER PDF</span>
+            </h2>
+            <div className="divide-y divide-app-border rounded-xl border border-app-border bg-app-card overflow-hidden">
+              {[
+                {
+                  q: '¿Es gratis editar PDFs en WICER PDF?',
+                  a: 'Sí. WICER PDF es 100% gratuito, sin registro, sin marcas de agua y sin límite de archivos o tamaño.',
+                },
+                {
+                  q: '¿Mis documentos se suben a algún servidor o nube?',
+                  a: 'Nunca. Todo el procesamiento —editar texto, unir, dividir, convertir a Word o Excel, OCR, firmar y cifrar con contraseña— ocurre localmente dentro de tu propio navegador.',
+                },
+                {
+                  q: '¿Cómo edito una factura o PDF escaneado sin dañar el diseño?',
+                  a: 'Usa "Corregir Zona" (sin OCR) para tapar y reescribir solo el dato que quieres cambiar respetando el color de fondo original, o usa "OCR Escaneados" con 3 niveles de precisión.',
+                },
+                {
+                  q: '¿Puedo usar WICER PDF desde el teléfono o sin internet?',
+                  a: 'Sí. Está adaptado a pantallas de teléfono y puedes instalarlo como app (PWA) en Windows, Android o iPhone para trabajar incluso sin conexión.',
+                },
+              ].map((item) => (
+                <details key={item.q} className="group">
+                  <summary className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:text-sm font-semibold text-app-text cursor-pointer list-none hover:bg-app-hover transition-colors">
+                    <span>{item.q}</span>
+                    <ChevronDown className="w-4 h-4 text-app-muted shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="px-4 pb-3.5 text-xs text-app-sec leading-relaxed">{item.a}</div>
+                </details>
+              ))}
+            </div>
+          </div>
+
+          {/* Crawlable Direct Links to Dedicated Tool Pages */}
+          <div className="pt-2 border-t border-app-border space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-app-muted">
+              Accesos directos a herramientas PDF
+            </div>
+            <nav aria-label="Herramientas PDF" className="flex flex-wrap gap-2">
+              {SEO_TOOL_ROUTES.map((r) => (
+                <a
+                  key={r.path}
+                  href={r.path}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateSeoPath(r.path);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs border transition-colors ${
+                    activeSeoRoute?.path === r.path
+                      ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
+                      : 'bg-app-card text-app-sec border-app-border hover:bg-app-hover hover:text-app-text'
+                  }`}
+                >
+                  {r.shortLabel}
+                </a>
+              ))}
+            </nav>
           </div>
         </section>
       </div>
