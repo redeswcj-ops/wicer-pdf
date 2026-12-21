@@ -195,8 +195,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
       />
       <aside className="fixed inset-y-0 right-0 z-40 w-[86vw] max-w-sm shadow-2xl lg:static lg:shadow-none lg:w-80 xl:w-96 h-full bg-app-panel border-l border-app-border flex flex-col shrink-0">
       {/* Right Drawer Top Tabs + Close */}
-      <div className="flex items-center justify-between px-3 py-2 bg-app-topbar border-b border-app-border">
-        <div className="flex items-center gap-1">
+      <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 bg-app-topbar border-b border-app-border">
+        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {[
             { id: 'ai' as const, icon: <Bot className="w-3.5 h-3.5" />, title: 'IA' },
             { id: 'collab' as const, icon: <Users className="w-3.5 h-3.5" />, title: 'P2P' },
@@ -210,7 +210,8 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
               key={btn.id}
               type="button"
               onClick={() => setPanel(btn.id)}
-              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+              title={btn.title}
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors shrink-0 ${
                 panel === btn.id ? 'bg-indigo-600 text-white shadow-2xs' : 'text-app-sec hover:bg-app-hover hover:text-app-text'
               }`}
             >
@@ -222,7 +223,9 @@ export const RightPanels: React.FC<RightPanelsProps> = ({
         <button
           type="button"
           onClick={() => setPanel('none')}
-          className="p-1 text-app-muted hover:text-app-text rounded hover:bg-app-hover"
+          title="Ocultar panel derecho"
+          aria-label="Ocultar panel derecho"
+          className="p-1.5 shrink-0 text-app-sec hover:text-rose-600 rounded-lg border border-app-border bg-app-panel hover:bg-rose-500/10 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>

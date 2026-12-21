@@ -170,9 +170,7 @@ export const App: React.FC = () => {
   const [leftPanel, setLeftPanel] = useState<LeftPanelId>(() =>
     typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'thumbnails' : 'none'
   );
-  const [rightPanel, setRightPanel] = useState<RightPanelId>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 1280 ? 'ai' : 'none'
-  );
+  const [rightPanel, setRightPanel] = useState<RightPanelId>('none');
   const [activeModal, setActiveModal] = useState<ActiveModalType>('none');
   const [encryptModalOpen, setEncryptModalOpen] = useState(false);
 
