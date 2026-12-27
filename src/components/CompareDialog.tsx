@@ -18,10 +18,11 @@ const percent = (value: number) => {
   return `${value.toLocaleString('es-ES', { maximumFractionDigits: 2 })} %`;
 };
 
-const pageState = (r: PageDiffReport) => {
-  if (r.onlyIn === 'second') return 'página nueva';
-  if (r.onlyIn === 'first') return 'página quitada';
-  return r.changed ? 'con cambios' : 'sin cambios';
+const pageTitle = ({ pageA, pageB, changed }: PageDiffReport) => {
+  if (pageA === undefined) return `Página nueva (${pageB} del segundo PDF)`;
+  if (pageB === undefined) return `Página ${pageA}: quitada`;
+  const place = pageA === pageB ? `Página ${pageA}` : `Página ${pageA} (ahora la ${pageB})`;
+  return `${place}: ${changed ? 'con cambios' : 'sin cambios'}`;
 };
 
 const Dot: React.FC<{ color: string }> = ({ color }) => (
@@ -180,8 +181,8 @@ export const CompareDialog: React.FC<{ tab: DocumentTab; onClose: () => void }> 
               className="field !w-auto max-sm:!w-full"
             >
               {reports.map((r, idx) => (
-                <option key={r.pageNumber} value={idx}>
-                  Página {r.pageNumber}: {pageState(r)}
+                <option key={idx} value={idx}>
+                  {pageTitle(r)}
                 </option>
               ))}
             </select>
@@ -212,25 +213,27 @@ export const CompareDialog: React.FC<{ tab: DocumentTab; onClose: () => void }> 
               {view === 'changes' ? (
                 <img
                   src={rep.diffImageUrl}
-                  alt={`Cambios en la página ${rep.pageNumber}`}
+                  alt={`Cambios. ${pageTitle(rep)}`}
                   className="max-h-[58vh] max-w-full object-contain rounded shadow-md"
                 />
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   {(
                     [
-                      ['Tu documento', rep.imgDataUrlA, rep.onlyIn === 'second'],
-                      ['Segundo PDF', rep.imgDataUrlB, rep.onlyIn === 'first'],
+                      ['Tu documento', rep.imgDataUrlA, rep.pageA],
+                      ['Segundo PDF', rep.imgDataUrlB, rep.pageB],
                     ] as const
-                  ).map(([label, src, missing]) => (
+                  ).map(([label, src, page]) => (
                     <figure key={label}>
-                      <figcaption className="text-xs font-medium text-app-sec mb-1.5 text-center">{label}</figcaption>
-                      {missing ? (
+                      <figcaption className="text-xs font-medium text-app-sec mb-1.5 text-center">
+                        {page === undefined ? label : `${label}, página ${page}`}
+                      </figcaption>
+                      {page === undefined ? (
                         <p className="py-16 px-3 text-center text-xs text-app-sec">No tiene esta página.</p>
                       ) : (
                         <img
                           src={src}
-                          alt={`${label}, página ${rep.pageNumber}`}
+                          alt={`${label}, página ${page}`}
                           className="max-h-[54vh] max-w-full object-contain rounded shadow-md"
                         />
                       )}
@@ -251,8 +254,11 @@ export const CompareDialog: React.FC<{ tab: DocumentTab; onClose: () => void }> 
                 </p>
                 <p className="text-xs text-app-sec mt-1 break-words">Comparado con «{status.name}»</p>
                 <p className="text-xs text-app-sec mt-1">
-                  Superficie distinta en la página {rep.pageNumber}: {percent(rep.changedPixelRatioPct)}
+                  Superficie distinta en esta página: {percent(rep.changedPixelRatioPct)}
                 </p>
+                {rep.renumbered && (
+                  <p className="text-xs text-app-sec mt-1">El número de página ha cambiado, pero no se cuenta como cambio.</p>
+                )}
                 {view === 'changes' && (
                   <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-app-text mt-3">
                     <span className="flex items-center gap-1.5">
