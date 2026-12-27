@@ -6,7 +6,6 @@ import {
   Check,
   Copy,
   FilePlus2,
-  GitCompare,
   Hash,
   Layers,
   Pause,
@@ -31,7 +30,6 @@ import {
 import { PageThumb } from './pages';
 import { toPdfImageUrl } from '../services/images';
 import { removeWhiteBackgroundFromSignature } from '../services/securityAndPii';
-import { PageDiffReport, compareTwoPdfs } from '../services/aecAndCompare';
 import {
   OcrLayoutMode,
   OcrPageResult,
@@ -41,6 +39,7 @@ import {
 } from '../services/conversionAndOcr';
 import { extractSpeedReaderStream } from '../services/beyondIntelligence';
 import { DEFAULT_BATES, DEFAULT_HEADER_FOOTER, DEFAULT_WATERMARK } from '../services/documentDefaults';
+import { CompareDialog } from './CompareDialog';
 import { Overlay } from './dialogs';
 
 export type ActiveModalType =
@@ -112,10 +111,6 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
   const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingSig = useRef(false);
 
-  const [diffReports, setDiffReports] = useState<PageDiffReport[]>([]);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffPageIdx, setDiffPageIdx] = useState(0);
-  const [diffView, setDiffView] = useState<'heatmap' | 'side-by-side'>('heatmap');
 
   const [ocrLang, setOcrLang] = useState<'spa+eng' | 'spa' | 'eng'>('spa+eng');
   const [ocrQuality, setOcrQuality] = useState<OcrQualityMode>('ultra');
@@ -202,18 +197,6 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
     if (sigMode === 'upload' && uploadedSig) {
       onSignatureReady(uploadedSig);
       onClose();
-    }
-  };
-
-  const runCompareWithBytes = async (secondBytes: Uint8Array) => {
-    if (!tab) return;
-    setDiffLoading(true);
-    try {
-      const reps = await compareTwoPdfs(tab.pdfBytes, secondBytes);
-      setDiffReports(reps);
-      setDiffPageIdx(0);
-    } finally {
-      setDiffLoading(false);
     }
   };
 
@@ -398,164 +381,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
         </div>
       )}
 
-      {/* MODAL 2: VISUAL & SEMANTIC DOCUMENT DIFF COMPARISON */}
-      {modal === 'compare' && tab && (
-        <div className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
-              <GitCompare className="w-4 h-4 text-app-accent" />
-              <span>Comparar dos versiones</span>
-            </div>
-            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="p-4 border-b border-app-border flex flex-wrap items-center justify-between gap-3 bg-app-panel">
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app-accent hover:bg-app-accenthover text-white text-xs font-semibold cursor-pointer shadow-2xs">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Elegir el segundo PDF</span>
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const bytes = new Uint8Array(await file.arrayBuffer());
-                    await runCompareWithBytes(bytes);
-                  }}
-                />
-              </label>
-            </div>
-
-            {diffReports.length > 0 && (
-              <div className="flex items-center gap-2">
-                <div className="flex bg-app-card p-1 rounded-lg border border-app-border text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setDiffView('heatmap')}
-                    className={`px-2.5 py-1 rounded font-medium ${
-                      diffView === 'heatmap' ? 'bg-app-accent text-white' : 'text-app-sec'
-                    }`}
-                  >
-                    Mapa de Calor Superpuesto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDiffView('side-by-side')}
-                    className={`px-2.5 py-1 rounded font-medium ${
-                      diffView === 'side-by-side' ? 'bg-app-accent text-white' : 'text-app-sec'
-                    }`}
-                  >
-                    Lado a Lado
-                  </button>
-                </div>
-
-                <select
-                  value={diffPageIdx}
-                  onChange={(e) => setDiffPageIdx(Number(e.target.value))}
-                  className="text-xs bg-app-card border border-app-border rounded-lg px-2.5 py-1.5 text-app-text"
-                >
-                  {diffReports.map((r, idx) => (
-                    <option key={r.pageNumber} value={idx}>
-                      Pág. {r.pageNumber} ({r.changedPixelRatioPct}% cambio)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-5">
-            {diffLoading ? (
-              <div className="py-16 text-center text-sm text-app-accent font-semibold animate-pulse">
-                Escaneando diferencias píxel a píxel y cláusulas textuales entre ambas versiones...
-              </div>
-            ) : diffReports.length === 0 ? (
-              <div className="py-14 text-center text-app-sec text-xs space-y-2">
-                <p>
-                  Pulsa <strong>"Elegir el segundo PDF"</strong> para comparar el documento actual con otra versión.
-                </p>
-                <p className="text-app-muted">
-                  Detecta modificaciones numéricas, cláusulas contractuales alteradas y cambios geométricos en planos AEC.
-                </p>
-              </div>
-            ) : (
-              (() => {
-                const rep = diffReports[diffPageIdx];
-                if (!rep) return null;
-                return (
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                    <div className="lg:col-span-2 flex justify-center bg-app-canvas p-4 rounded-xl border border-app-border">
-                      {diffView === 'heatmap' ? (
-                        <img
-                          src={rep.diffHeatmapUrl}
-                          alt="Diff Heatmap"
-                          className="max-h-[58vh] object-contain rounded shadow-md"
-                        />
-                      ) : (
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <div className="text-xs font-semibold text-app-sec mb-1 text-center">Versión actual</div>
-                            <img src={rep.imgDataUrlA} alt="Version A" className="max-h-[54vh] object-contain rounded shadow-xs" />
-                          </div>
-                          <div>
-                            <div className="text-xs font-semibold text-app-accent mb-1 text-center">Segunda versión</div>
-                            <img src={rep.imgDataUrlB} alt="Version B" className="max-h-[54vh] object-contain rounded shadow-xs" />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-3 text-xs">
-                      <div className="p-3 rounded-xl bg-app-card border border-app-border">
-                        <div className="text-app-muted">Variación Visual en Página {rep.pageNumber}</div>
-                        <div className="text-xl font-semibold text-app-text mt-0.5">{rep.changedPixelRatioPct}%</div>
-                        <div className="text-xs text-app-sec mt-1">
-                          <span className="text-app-accent font-semibold">Verde</span> = Añadido en Versión B ·{' '}
-                          <span className="text-app-danger font-semibold">Rojo</span> = Eliminado de Versión A
-                        </div>
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-app-accentsoft border border-app-accent/30 space-y-1.5">
-                        <div className="font-semibold text-app-accent">
-                          Líneas / Cifras Nuevas en B ({rep.addedLines.length})
-                        </div>
-                        {rep.addedLines.length === 0 ? (
-                          <div className="text-app-muted text-xs">Sin texto añadido en esta página.</div>
-                        ) : (
-                          rep.addedLines.map((ln, i) => (
-                            <div key={i} className="text-xs text-app-text bg-app-panel border border-app-accent/20 p-1.5 rounded">
-                              + {ln}
-                            </div>
-                          ))
-                        )}
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-app-dangersoft border border-app-danger/30 space-y-1.5">
-                        <div className="font-semibold text-app-danger">
-                          Líneas / Cifras Originales en A ({rep.removedLines.length})
-                        </div>
-                        {rep.removedLines.length === 0 ? (
-                          <div className="text-app-muted text-xs">Sin texto eliminado en esta página.</div>
-                        ) : (
-                          rep.removedLines.map((ln, i) => (
-                            <div key={i} className="text-xs text-app-text bg-app-panel border border-app-danger/20 p-1.5 rounded">
-                              - {ln}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
-            )}
-          </div>
-        </div>
-      )}
+      {modal === 'compare' && tab && <CompareDialog key={tab.id} tab={tab} onClose={onClose} />}
 
       {/* MODAL 3: MULTI-TIER OCR ENGINE */}
       {modal === 'ocr' && tab && (
