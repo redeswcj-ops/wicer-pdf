@@ -102,7 +102,7 @@ Detalle en el apartado 3.
 - Dividir `App.tsx` y borrar restos de API Key, Netlify, Electron y demo.
 - Sustituir `xlsx` y añadir linter.
 
-**Estado (27/12/2026):** implementada y publicada. `App.tsx` pasa de 2104 a 472 líneas; borrados los restos de API Key, Netlify, Electron y demo; Excel se genera con código propio y `xlsx` está desinstalado; `npm run lint` sin avisos. `npm test`: 71 de 71 y `npm run build` correcto. Probado en Edge, en escritorio y a 375 px. Corregido de paso: un bucle que podía bloquear la app en el móvil y no dejaba ampliar la página, y la censura automática, que dejaba a la vista la primera letra del NIF. Pendiente: tres avisos de `npm audit` (dos críticos) en las herramientas de prueba, que no llegan a la app y exigen pasar a vitest 5.
+**Estado (27/12/2026):** implementada y publicada. `App.tsx` pasa de 2104 a 472 líneas; borrados los restos de API Key, Netlify, Electron y demo; Excel se genera con código propio y `xlsx` está desinstalado; `npm run lint` sin avisos. `npm test`: 71 de 71 y `npm run build` correcto. Probado en Edge, en escritorio y a 375 px. Corregido de paso: un bucle que podía bloquear la app en el móvil y no dejaba ampliar la página, y la censura automática, que dejaba a la vista la primera letra del NIF. Después, vitest pasa a la versión 5.1.2 y `npm audit` queda sin avisos.
 
 ## 3. Rediseño estilo Apple
 
