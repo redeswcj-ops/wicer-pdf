@@ -4,13 +4,28 @@ export default {
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
-  darkMode: 'class',
+  darkMode: ['selector', '[data-theme="dark"]'],
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Segoe UI Variable Text"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        mono: ['ui-monospace', '"SF Mono"', '"Cascadia Mono"', 'Consolas', 'monospace'],
         signature: ['"Dancing Script"', '"Brush Script MT"', 'cursive'],
+      },
+      // El color de relleno y el de texto difieren para cumplir contraste AA en ambos temas
+      textColor: {
+        app: {
+          accent: 'rgb(var(--ui-accent-text) / <alpha-value>)',
+          danger: 'rgb(var(--ui-danger-text) / <alpha-value>)',
+        },
+      },
+      borderRadius: {
+        DEFAULT: '8px',
+        md: '8px',
+        lg: '8px',
+        xl: '12px',
+        '2xl': '18px',
+        '3xl': '18px',
       },
       colors: {
         app: {
@@ -26,6 +41,13 @@ export default {
           muted: 'rgb(var(--ui-text-muted) / <alpha-value>)',
           accent: 'rgb(var(--ui-accent) / <alpha-value>)',
           accentsoft: 'rgb(var(--ui-accent-soft) / <alpha-value>)',
+          accenthover: 'rgb(var(--ui-accent-hover) / <alpha-value>)',
+          danger: 'rgb(var(--ui-danger) / <alpha-value>)',
+          dangerhover: 'rgb(var(--ui-danger-hover) / <alpha-value>)',
+          dangersoft: 'rgb(var(--ui-danger-soft) / <alpha-value>)',
+          warn: 'rgb(var(--ui-warn-text) / <alpha-value>)',
+          warnsoft: 'rgb(var(--ui-warn-soft) / <alpha-value>)',
+          ok: 'rgb(var(--ui-ok) / <alpha-value>)',
         },
       },
     },

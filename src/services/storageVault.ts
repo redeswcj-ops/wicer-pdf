@@ -1,4 +1,10 @@
-import { DocumentTab, RecentDocEntry } from '../types/pdf';
+import { DocumentTab, HistorySnapshot, RecentDocEntry } from '../types/pdf';
+import { isWicerAes256Vault } from './encryptionEngine';
+import { snapshotOf, trimHistory } from './tabHistory';
+import { looksEncrypted } from './unlockPdf';
+
+const SAVED_STEPS = 8;
+const SAVED_HISTORY_BYTES = 60 * 1024 * 1024;
 
 const DB_NAME = 'wicer_pdf_vault';
 const DB_VERSION = 2;
@@ -26,142 +32,276 @@ function openVaultDb(): Promise<IDBDatabase> {
   });
 }
 
-export interface VaultSummaryInfo {
-  savedTabCount: number;
-  totalBytes: number;
-  lastSavedAt: string | null;
+/** Ejecuta `work` en una transacción y espera a que quede escrita del todo. */
+async function inTransaction<T>(
+  stores: string[],
+  mode: IDBTransactionMode,
+  work: (tx: IDBTransaction) => (() => T) | void
+): Promise<T> {
+  const db = await openVaultDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(stores, mode);
+      let result: (() => T) | void;
+      tx.oncomplete = () => resolve(result ? result() : (undefined as T));
+      tx.onerror = tx.onabort = () => reject(tx.error);
+      try {
+        result = work(tx);
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
+    });
+  } finally {
+    db.close();
+  }
 }
 
-export async function saveWorkspaceToIndexedDb(
-  tabs: DocumentTab[],
-  activeTabId: string // can be 'home' or a tab id
-): Promise<VaultSummaryInfo> {
-  const db = await openVaultDb();
-  const nowIso = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+// ---------------------------------------------------------------------------
+// Cada documento pertenece a una sola ventana mientras esté abierta: así dos
+// ventanas nunca escriben encima del mismo guardado.
+// ---------------------------------------------------------------------------
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction([STORE_TABS, STORE_META], 'readwrite');
-    const tabStore = tx.objectStore(STORE_TABS);
-    const metaStore = tx.objectStore(STORE_META);
+interface Claim {
+  granted: Promise<boolean>;
+  release: () => void;
+}
+const claims = new Map<string, Claim>();
 
-    tabStore.clear();
-    let totalBytes = 0;
-    for (const tab of tabs) {
-      totalBytes += tab.pdfBytes.byteLength;
-      const compactTab: DocumentTab = {
-        ...tab,
-        history: tab.history.slice(-8),
-        historyIndex: Math.min(tab.historyIndex, Math.max(0, Math.min(7, tab.history.length - 1))),
-      };
-      tabStore.put(compactTab);
-    }
+function claimDocument(id: string): Promise<boolean> {
+  const known = claims.get(id);
+  if (known) return known.granted;
+  if (typeof navigator === 'undefined' || !navigator.locks) return Promise.resolve(true);
 
-    metaStore.put({
-      key: 'session',
-      activeTabId,
-      lastSavedAt: nowIso,
-      totalBytes,
-      savedTabCount: tabs.length,
-    });
-
-    tx.oncomplete = () => {
-      db.close();
-      resolve({
-        savedTabCount: tabs.length,
-        totalBytes,
-        lastSavedAt: nowIso,
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const granted = new Promise<boolean>((resolve) => {
+    // Al recargar, la página anterior puede tardar un instante en soltarlo.
+    const wait = new AbortController();
+    const timer = setTimeout(() => wait.abort(), 1000);
+    navigator.locks
+      .request(`wicer-doc-${id}`, { signal: wait.signal }, () => {
+        clearTimeout(timer);
+        resolve(true);
+        return held;
+      })
+      .catch(() => {
+        claims.delete(id);
+        resolve(false);
       });
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
   });
+  claims.set(id, { granted, release });
+  return granted;
+}
+
+function releaseDocument(id: string) {
+  claims.get(id)?.release();
+  claims.delete(id);
+}
+
+// ---------------------------------------------------------------------------
+// Autoguardado por documento
+// ---------------------------------------------------------------------------
+
+/** El PDF se guarda aparte y una sola vez: mover la vista o anotar no lo reescribe. */
+type StoredTab = Omit<DocumentTab, 'pdfBytes' | 'history'> & {
+  pdfBytes?: Uint8Array;
+  pdfKey?: string;
+  history: Array<Omit<HistorySnapshot, 'pdfBytes'> & { pdfBytes?: Uint8Array; pdfKey?: string }>;
+};
+
+/** Lo que esta ventana ya tiene escrito: última versión de cada pestaña y sus PDF. */
+const written = new Map<string, { tab: DocumentTab | null; pdfs: Map<Uint8Array, string> }>();
+let writtenActiveTab: string | null = null;
+let queue: Promise<unknown> = Promise.resolve();
+let pdfSerial = 0;
+
+const pdfPrefix = (id: string) => `pdf:${id}:`;
+const pdfRange = (id: string) => IDBKeyRange.bound(pdfPrefix(id), `${pdfPrefix(id)}\uffff`);
+
+async function writeDocument(tab: DocumentTab): Promise<void> {
+  const trimmed = trimHistory(tab.history, tab.historyIndex, SAVED_STEPS, SAVED_HISTORY_BYTES);
+  const before = written.get(tab.id)?.pdfs ?? new Map<Uint8Array, string>();
+  const pdfs = new Map<Uint8Array, string>();
+  for (const bytes of [tab.pdfBytes, ...trimmed.history.map((h) => h.pdfBytes)]) {
+    if (!pdfs.has(bytes)) {
+      pdfs.set(bytes, before.get(bytes) ?? `${pdfPrefix(tab.id)}${Date.now().toString(36)}-${pdfSerial++}`);
+    }
+  }
+  const record: StoredTab = {
+    ...tab,
+    pdfBytes: undefined,
+    pdfKey: pdfs.get(tab.pdfBytes),
+    historyIndex: trimmed.historyIndex,
+    history: trimmed.history.map((h) => ({ ...h, pdfBytes: undefined, pdfKey: pdfs.get(h.pdfBytes) })),
+  };
+
+  await inTransaction([STORE_TABS, STORE_META], 'readwrite', (tx) => {
+    const meta = tx.objectStore(STORE_META);
+    for (const [bytes, key] of before) if (!pdfs.has(bytes)) meta.delete(key);
+    for (const [bytes, key] of pdfs) if (!before.has(bytes)) meta.put({ key, bytes });
+    tx.objectStore(STORE_TABS).put(record);
+  });
+  written.set(tab.id, { tab, pdfs });
+}
+
+async function deleteDocument(id: string): Promise<void> {
+  await inTransaction([STORE_TABS, STORE_META], 'readwrite', (tx) => {
+    tx.objectStore(STORE_TABS).delete(id);
+    tx.objectStore(STORE_META).delete(pdfRange(id));
+  });
+  written.delete(id);
+  releaseDocument(id);
+}
+
+async function saveChanges(allTabs: DocumentTab[], activeTabId: string): Promise<{ failed: string[] }> {
+  // Un PDF abierto con contraseña nunca se escribe descifrado en el dispositivo.
+  const tabs = allTabs.filter((t) => !t.isProtected);
+  const open = new Set(tabs.map((t) => t.id));
+  const failed: string[] = [];
+
+  // Primero se borra lo cerrado en esta ventana: puede hacer sitio para lo demás.
+  for (const id of [...written.keys()]) {
+    if (!open.has(id)) await deleteDocument(id);
+  }
+  for (const tab of tabs) {
+    if (written.get(tab.id)?.tab === tab) continue;
+    try {
+      await claimDocument(tab.id);
+      await writeDocument(tab);
+    } catch (err) {
+      console.error(err);
+      failed.push(tab.name);
+    }
+  }
+  if (writtenActiveTab !== activeTabId) {
+    await inTransaction([STORE_META], 'readwrite', (tx) => {
+      tx.objectStore(STORE_META).put({ key: 'session', activeTabId });
+    });
+    writtenActiveTab = activeTabId;
+  }
+  return { failed };
+}
+
+/** Guarda solo lo que ha cambiado y dice qué documentos no han cabido. */
+export function saveWorkspaceToIndexedDb(
+  allTabs: DocumentTab[],
+  activeTabId: string // can be 'home' or a tab id
+): Promise<{ failed: string[] }> {
+  const run = queue.then(() => saveChanges(allTabs, activeTabId));
+  queue = run.catch(() => undefined);
+  return run;
 }
 
 export async function loadWorkspaceFromIndexedDb(): Promise<{
   tabs: DocumentTab[];
   activeTabId: string;
-  lastSavedAt: string | null;
 } | null> {
   try {
-    const db = await openVaultDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction([STORE_TABS, STORE_META], 'readonly');
-      const tabStore = tx.objectStore(STORE_TABS);
-      const metaStore = tx.objectStore(STORE_META);
-
-      const tabsReq = tabStore.getAll();
-      const metaReq = metaStore.get('session');
-
-      tx.oncomplete = () => {
-        db.close();
-        const meta = metaReq.result as { activeTabId?: string; lastSavedAt?: string } | undefined;
-        if (!meta) {
-          resolve(null);
-          return;
-        }
-        const rawTabs = (tabsReq.result || []) as DocumentTab[];
-        const hydrated = rawTabs.map((t) => ({
-          ...t,
-          pdfBytes: new Uint8Array(t.pdfBytes),
-        }));
-        resolve({
-          tabs: hydrated,
-          activeTabId: meta.activeTabId || (hydrated[0]?.id ?? 'home'),
-          lastSavedAt: meta.lastSavedAt || null,
-        });
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error);
-      };
+    const { stored, session } = await inTransaction([STORE_TABS, STORE_META], 'readonly', (tx) => {
+      const tabsReq = tx.objectStore(STORE_TABS).getAll();
+      const metaReq = tx.objectStore(STORE_META).get('session');
+      return () => ({
+        stored: (tabsReq.result || []) as StoredTab[],
+        session: metaReq.result as { activeTabId?: string } | undefined,
+      });
     });
+
+    const mine = await Promise.all(stored.map((t) => claimDocument(t.id)));
+    const tabs: DocumentTab[] = [];
+    for (const record of stored.filter((_, i) => mine[i])) {
+      const tab = await readDocument(record);
+      if (tab) tabs.push(tab);
+    }
+    return { tabs, activeTabId: session?.activeTabId || (tabs[0]?.id ?? 'home') };
   } catch {
     return null;
   }
 }
 
-export async function saveRecentDocumentEntry(entry: RecentDocEntry): Promise<void> {
+async function readDocument(record: StoredTab): Promise<DocumentTab | null> {
+  const { pdfKey, ...rest } = record;
+  if (!pdfKey) {
+    // Guardado por una versión anterior, con el PDF dentro: se reescribirá en el formato actual.
+    const old = rest as DocumentTab;
+    if (!old.pdfBytes) return null;
+    written.set(old.id, { tab: null, pdfs: new Map() });
+    return old.history?.length && old.history.every((h) => h.pdfBytes)
+      ? old
+      : { ...old, history: [snapshotOf(old, 'Documento recuperado')], historyIndex: 0 };
+  }
+
+  const rows = await inTransaction([STORE_META], 'readonly', (tx) => {
+    const req = tx.objectStore(STORE_META).getAll(pdfRange(record.id));
+    return () => req.result as Array<{ key: string; bytes: Uint8Array }>;
+  });
+  const byKey = new Map(rows.map((r) => [r.key, r.bytes]));
+  const pdfBytes = byKey.get(pdfKey);
+  if (!pdfBytes) return null;
+
+  const history = record.history.map(({ pdfKey: key, ...h }) => ({ ...h, pdfBytes: byKey.get(key ?? '') }));
+  const complete = history.length > 0 && history.every((h) => h.pdfBytes);
+  const tab = { ...rest, pdfBytes, history: complete ? history : [] } as DocumentTab;
+  if (!complete) {
+    tab.history = [snapshotOf(tab, 'Documento recuperado')];
+    tab.historyIndex = 0;
+  }
+  written.set(tab.id, { tab, pdfs: new Map(rows.map((r) => [r.bytes, r.key])) });
+  return tab;
+}
+
+// ---------------------------------------------------------------------------
+// Recientes
+// ---------------------------------------------------------------------------
+
+const MAX_RECENTS = 8;
+const MAX_RECENT_BYTES = 200 * 1024 * 1024;
+const KEEP_LOCKED_KEY = 'wicer_recent_protected';
+
+/** Un archivo que sigue cifrado: se guarda tal cual llegó, nunca descifrado. */
+export const isLockedFile = (bytes: Uint8Array) => isWicerAes256Vault(bytes) || looksEncrypted(bytes);
+
+export const keepsProtectedRecents = () => localStorage.getItem(KEEP_LOCKED_KEY) !== 'no';
+
+export async function setKeepProtectedRecents(keep: boolean): Promise<void> {
+  localStorage.setItem(KEEP_LOCKED_KEY, keep ? 'yes' : 'no');
+  if (keep) return;
+  for (const entry of await loadRecentDocuments()) {
+    if (isLockedFile(entry.pdfBytes)) await removeRecentDocumentEntry(entry.name);
+  }
+}
+
+const newestFirst = (list: RecentDocEntry[]) => [...list].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0));
+
+/** Devuelve false si no ha cabido. */
+export async function saveRecentDocumentEntry(entry: RecentDocEntry): Promise<boolean> {
+  if (!keepsProtectedRecents() && isLockedFile(entry.pdfBytes)) return true;
   try {
-    const db = await openVaultDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_RECENTS], 'readwrite');
+    await inTransaction([STORE_RECENTS], 'readwrite', (tx) => {
       const store = tx.objectStore(STORE_RECENTS);
-      store.put(entry);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error);
+      const all = store.getAll();
+      all.onsuccess = () => {
+        let bytes = entry.pdfBytes.byteLength;
+        newestFirst((all.result as RecentDocEntry[]).filter((r) => r.name !== entry.name)).forEach((r, i) => {
+          bytes += r.pdfBytes.byteLength;
+          if (i >= MAX_RECENTS - 1 || bytes > MAX_RECENT_BYTES) store.delete(r.name);
+        });
+        store.put(entry);
       };
     });
+    return true;
   } catch {
-    // Ignore storage limits silently
+    return false;
   }
 }
 
 export async function loadRecentDocuments(): Promise<RecentDocEntry[]> {
   try {
-    const db = await openVaultDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction([STORE_RECENTS], 'readonly');
+    const list = await inTransaction([STORE_RECENTS], 'readonly', (tx) => {
       const req = tx.objectStore(STORE_RECENTS).getAll();
-      tx.oncomplete = () => {
-        db.close();
-        const list = ((req.result || []) as RecentDocEntry[]).map((r) => ({
-          ...r,
-          pdfBytes: new Uint8Array(r.pdfBytes),
-        }));
-        resolve(list.slice(-8).reverse());
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error);
-      };
+      return () => req.result as RecentDocEntry[];
     });
+    return newestFirst(list).slice(0, MAX_RECENTS);
   } catch {
     return [];
   }
@@ -169,38 +309,22 @@ export async function loadRecentDocuments(): Promise<RecentDocEntry[]> {
 
 export async function removeRecentDocumentEntry(name: string): Promise<void> {
   try {
-    const db = await openVaultDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_RECENTS], 'readwrite');
+    await inTransaction([STORE_RECENTS], 'readwrite', (tx) => {
       tx.objectStore(STORE_RECENTS).delete(name);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error);
-      };
     });
   } catch {
-    // Ignore
+    // Seguirá en la lista: se puede volver a intentar
   }
 }
 
-export async function clearWorkspaceIndexedDb(): Promise<void> {
-  const db = await openVaultDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction([STORE_TABS, STORE_META, STORE_RECENTS], 'readwrite');
-    tx.objectStore(STORE_TABS).clear();
-    tx.objectStore(STORE_META).clear();
-    tx.objectStore(STORE_RECENTS).clear();
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error);
-    };
+export function clearWorkspaceIndexedDb(): Promise<void> {
+  const run = queue.then(async () => {
+    await inTransaction([STORE_TABS, STORE_META, STORE_RECENTS], 'readwrite', (tx) => {
+      for (const store of [STORE_TABS, STORE_META, STORE_RECENTS]) tx.objectStore(store).clear();
+    });
+    written.clear();
+    writtenActiveTab = null;
   });
+  queue = run.catch(() => undefined);
+  return run;
 }

@@ -1,98 +1,25 @@
-import Peer, { DataConnection } from 'peerjs';
-import {
-  BatesConfig,
-  HeaderFooterConfig,
-  NativeTextBlock,
-  PdfOverlayObject,
-  WatermarkConfig,
-} from '../types/pdf';
+import Peer, { type DataConnection } from 'peerjs';
+import { type EndReason, GuestRoom, HostRoom, type LinkHandlers, PEER_COLORS, type RoomLink } from './room';
+import { type PeerIdentity, type RoomEvent, generatePeerId } from './roomProtocol';
 
-export interface PeerPresence {
-  peerId: string;
-  userName: string;
-  color: string;
+export interface PeerPresence extends PeerIdentity {
   pageIndex: number;
   x: number;
   y: number;
-  lastSeen: number;
 }
 
 export interface CollabChatMessage {
   id: string;
-  peerId: string;
   userName: string;
   color: string;
   text: string;
   timestamp: string;
 }
 
-export interface FullDocSyncPayload {
-  docName: string;
-  pdfBase64: string;
-  objects: PdfOverlayObject[];
-  nativeTextBlocks: NativeTextBlock[];
-  watermark: WatermarkConfig;
-  headerFooter: HeaderFooterConfig;
-  bates: BatesConfig;
-}
-
-export type P2PWireMessage =
-  | {
-      type: 'hello' | 'request-full-sync';
-      senderId: string;
-      userName: string;
-      color: string;
-    }
-  | {
-      type: 'full-sync';
-      senderId: string;
-      payload: FullDocSyncPayload;
-    }
-  | {
-      type: 'cursor';
-      senderId: string;
-      userName: string;
-      color: string;
-      pageIndex: number;
-      x: number;
-      y: number;
-    }
-  | {
-      type: 'objects-update';
-      senderId: string;
-      objects: PdfOverlayObject[];
-    }
-  | {
-      type: 'native-text-update';
-      senderId: string;
-      blockId: string;
-      patch: Partial<NativeTextBlock>;
-    }
-  | {
-      type: 'presenter-jump';
-      senderId: string;
-      userName: string;
-      pageIndex: number;
-    }
-  | {
-      type: 'chat';
-      senderId: string;
-      msg: CollabChatMessage;
-    };
-
-const PEER_COLORS = ['#ec4899', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#ef4444'];
+export type SessionEnd = EndReason | 'not-found' | 'offline';
 
 export function pickRandomPeerColor(): string {
   return PEER_COLORS[Math.floor(Math.random() * PEER_COLORS.length)];
-}
-
-export function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = 'WICER-';
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
 }
 
 export function uint8ToB64(bytes: Uint8Array): string {
@@ -111,162 +38,213 @@ export function b64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
-export class P2PCollabSession {
-  public readonly localPeerId: string;
-  public readonly roomCode: string;
-  public readonly isHost: boolean;
-  public userName: string;
-  public color: string;
+const HOST = 'host';
+const LOCAL_WAIT_MS = 600;
+const NETWORK_WAIT_MS = 20_000;
+const RECONNECT_MS = 4000;
 
-  private bc: BroadcastChannel | null = null;
+/** Mensaje entre ventanas del mismo navegador. `hail` pregunta si el anfitrión está aquí. */
+interface LocalEnvelope {
+  from: string;
+  to: string;
+  kind: 'hail' | 'here' | 'data';
+  data?: string;
+}
+
+const brokerId = (roomCode: string) => `wicerpdf-host-${roomCode.toLowerCase()}`;
+
+/** Un mensaje enviado justo antes de cerrar se perdería: se le da tiempo a salir. */
+const networkLink = (conn: DataConnection): RoomLink => ({
+  send: (data) => void conn.send(data),
+  close: () => void setTimeout(() => conn.close(), 500),
+});
+
+const bindConnection = (conn: DataConnection, handlers: LinkHandlers) => {
+  conn.on('data', handlers.receive);
+  conn.on('close', handlers.closed);
+  conn.on('error', handlers.closed);
+};
+
+const openLocalChannel = (roomCode: string) =>
+  typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`wicerpdf-sala-${roomCode}`);
+
+export interface CollabSession {
+  readonly isHost: boolean;
+  broadcast: (event: RoomEvent) => void;
+  destroy: () => void;
+}
+
+export interface SessionEvents {
+  status: (text: string) => void;
+  roster: (peers: PeerIdentity[]) => void;
+  event: (event: RoomEvent, from: PeerIdentity) => void;
+  ended: (reason: SessionEnd) => void;
+}
+
+interface Me {
+  userName: string;
+  color: string;
+}
+
+export class HostSession implements CollabSession {
+  readonly isHost = true;
+  readonly room: HostRoom;
+  private readonly channel: BroadcastChannel | null;
+  private readonly local = new Map<string, LinkHandlers>();
   private peer: Peer | null = null;
-  private connections: Map<string, DataConnection> = new Map();
-  private onMessageCb: (msg: P2PWireMessage) => void;
-  private onStatusCb: (status: string) => void;
+  private destroyed = false;
 
-  constructor(opts: {
-    roomCode: string;
-    isHost: boolean;
-    userName: string;
-    color: string;
-    onMessage: (msg: P2PWireMessage) => void;
-    onStatus: (status: string) => void;
-  }) {
-    this.roomCode = opts.roomCode.trim().toUpperCase();
-    this.isHost = opts.isHost;
-    this.userName = opts.userName;
-    this.color = opts.color;
-    this.onMessageCb = opts.onMessage;
-    this.onStatusCb = opts.onStatus;
-    this.localPeerId = `p-${Math.random().toString(36).slice(2, 9)}`;
+  constructor(
+    private readonly roomCode: string,
+    me: Me,
+    private readonly on: SessionEvents & { requests: (waiting: PeerIdentity[]) => void; approved: (peerId: string) => void }
+  ) {
+    this.room = new HostRoom({ peerId: generatePeerId(), ...me }, on);
 
-    this.initBroadcastChannel();
-    this.initWebRtcPeer();
+    this.channel = openLocalChannel(roomCode);
+    this.channel?.addEventListener('message', (ev) => this.onLocal(ev.data as LocalEnvelope));
+
+    on.status('Abriendo la sala…');
+    this.openPeer();
+    window.addEventListener('pagehide', this.destroy);
   }
 
-  private initBroadcastChannel() {
-    if (typeof BroadcastChannel === 'undefined') return;
-    this.bc = new BroadcastChannel(`wicerpdf-p2p-${this.roomCode}`);
-    this.bc.onmessage = (ev) => {
-      const data = ev.data as P2PWireMessage;
-      if (!data || data.senderId === this.localPeerId) return;
-      this.onMessageCb(data);
-    };
-  }
-
-  private initWebRtcPeer() {
-    try {
-      const hostBrokerId = `wicerpdf-host-${this.roomCode.toLowerCase().replace(/[^a-z0-9-]/g, '')}`;
-      this.peer = this.isHost ? new Peer(hostBrokerId) : new Peer();
-
-      this.peer.on('open', () => {
-        if (this.isHost) {
-          this.onStatusCb(`Sala P2P Activa (${this.roomCode}) · WebRTC + Local`);
-          this.broadcast({
-            type: 'hello',
-            senderId: this.localPeerId,
-            userName: this.userName,
-            color: this.color,
-          });
-        } else {
-          this.onStatusCb(`Conectando a ${this.roomCode}...`);
-          // Request sync via local BroadcastChannel right away if host is on same machine
-          this.broadcast({
-            type: 'request-full-sync',
-            senderId: this.localPeerId,
-            userName: this.userName,
-            color: this.color,
-          });
-
-          const conn = this.peer!.connect(hostBrokerId, { reliable: true });
-          this.registerDataConnection(conn, true);
-        }
-      });
-
-      this.peer.on('connection', (conn) => {
-        this.registerDataConnection(conn, false);
-      });
-
-      this.peer.on('error', () => {
-        // Even if offline or signaling broker unreachable, BroadcastChannel works 100% locally!
-        this.onStatusCb(`Sala Local Multi-Ventana Activa (${this.roomCode})`);
-      });
-    } catch {
-      this.onStatusCb(`Sala Local Activa (${this.roomCode})`);
-    }
-  }
-
-  private registerDataConnection(conn: DataConnection, requestSyncOnOpen: boolean) {
-    conn.on('open', () => {
-      this.connections.set(conn.peer, conn);
-      this.onStatusCb(`Conectado P2P WebRTC (${this.connections.size + 1} participantes)`);
-      if (requestSyncOnOpen) {
-        conn.send({
-          type: 'request-full-sync',
-          senderId: this.localPeerId,
-          userName: this.userName,
-          color: this.color,
-        } satisfies P2PWireMessage);
-      }
+  private openPeer() {
+    const peer = new Peer(brokerId(this.roomCode));
+    this.peer = peer;
+    peer.on('open', () => this.on.status('Sala abierta. Tú decides quién entra.'));
+    peer.on('connection', (conn) => conn.on('open', () => bindConnection(conn, this.room.connect(networkLink(conn)))));
+    // Sin el servidor de encuentro no pueden llegar invitados nuevos, pero los que ya están siguen.
+    peer.on('error', () => {
+      if (peer.disconnected) this.on.status('Sin conexión para invitar a otros equipos. Reintentando…');
     });
-
-    conn.on('data', (raw) => {
-      const msg = raw as P2PWireMessage;
-      if (!msg || msg.senderId === this.localPeerId) return;
-      this.onMessageCb(msg);
-      // If host receives message from one WebRTC peer, relay to other connected WebRTC peers in star mesh
-      if (this.isHost && msg.type !== 'request-full-sync') {
-        for (const [pid, otherConn] of this.connections.entries()) {
-          if (pid !== conn.peer && otherConn.open) {
-            otherConn.send(msg);
-          }
-        }
-      }
-    });
-
-    conn.on('close', () => {
-      this.connections.delete(conn.peer);
+    peer.on('disconnected', () => {
+      setTimeout(() => {
+        if (this.destroyed) return;
+        if (peer.destroyed) this.openPeer();
+        else peer.reconnect();
+      }, RECONNECT_MS);
     });
   }
 
-  public broadcast(msg: P2PWireMessage) {
-    // 1. Local multi-tab BroadcastChannel
-    try {
-      this.bc?.postMessage(msg);
-    } catch {
-      // Ignore closed channel
-    }
+  broadcast = (event: RoomEvent) => this.room.broadcast(event);
 
-    // 2. Remote WebRTC DataChannels
-    for (const conn of this.connections.values()) {
-      if (conn.open) {
-        try {
-          conn.send(msg);
-        } catch {
-          // Ignore dropped peer frame
-        }
-      }
+  destroy = () => {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    window.removeEventListener('pagehide', this.destroy);
+    this.room.close();
+    this.channel?.close();
+    setTimeout(() => this.peer?.destroy(), 600);
+  };
+
+  private onLocal({ from, to, kind, data }: LocalEnvelope) {
+    if (to !== HOST) return;
+    const reply = (envelope: Omit<LocalEnvelope, 'from' | 'to'>) =>
+      this.channel?.postMessage({ from: HOST, to: from, ...envelope } satisfies LocalEnvelope);
+    if (kind === 'hail') {
+      reply({ kind: 'here' });
+      return;
+    }
+    let handlers = this.local.get(from);
+    if (!handlers) {
+      handlers = this.room.connect({
+        send: (out) => reply({ kind: 'data', data: out }),
+        close: () => void this.local.delete(from),
+      });
+      this.local.set(from, handlers);
+    }
+    handlers.receive(data);
+  }
+}
+
+export class GuestSession implements CollabSession {
+  readonly isHost = false;
+  private readonly room: GuestRoom;
+  private readonly localId = generatePeerId();
+  private readonly channel: BroadcastChannel | null;
+  private localHandlers: LinkHandlers | null = null;
+  private peer: Peer | null = null;
+  private timer: ReturnType<typeof setTimeout>;
+  private finished = false;
+
+  constructor(
+    private readonly roomCode: string,
+    me: Me,
+    private readonly on: SessionEvents & { approved: () => void }
+  ) {
+    this.room = new GuestRoom(me, {
+      pending: () => on.status('Esperando a que el anfitrión te deje entrar…'),
+      approved: () => {
+        on.status('Estás dentro de la sala.');
+        on.approved();
+      },
+      roster: on.roster,
+      event: on.event,
+      ended: (reason) => this.finish(reason),
+    });
+    on.status('Buscando la sala…');
+
+    this.channel = openLocalChannel(roomCode);
+    this.channel?.addEventListener('message', (ev) => this.onLocal(ev.data as LocalEnvelope));
+    this.post('hail');
+    this.timer = setTimeout(() => this.useNetwork(), LOCAL_WAIT_MS);
+    window.addEventListener('pagehide', this.destroy);
+  }
+
+  broadcast = (event: RoomEvent) => this.room.broadcast(event);
+
+  destroy = () => {
+    if (this.finished) return;
+    this.room.leave();
+    this.release();
+  };
+
+  private finish(reason: SessionEnd) {
+    if (this.finished) return;
+    this.release();
+    this.on.ended(reason);
+  }
+
+  private release() {
+    this.finished = true;
+    clearTimeout(this.timer);
+    window.removeEventListener('pagehide', this.destroy);
+    this.channel?.close();
+    const { peer } = this;
+    if (peer) setTimeout(() => peer.destroy(), 600);
+  }
+
+  private post(kind: LocalEnvelope['kind'], data?: string) {
+    if (!this.finished) this.channel?.postMessage({ from: this.localId, to: HOST, kind, data } satisfies LocalEnvelope);
+  }
+
+  private onLocal({ from, to, kind, data }: LocalEnvelope) {
+    if (from !== HOST || to !== this.localId || this.peer) return;
+    if (kind === 'here' && !this.localHandlers) {
+      clearTimeout(this.timer);
+      this.localHandlers = this.room.connect({ send: (out) => this.post('data', out), close: () => {} });
+    } else if (kind === 'data') {
+      this.localHandlers?.receive(data);
     }
   }
 
-  public destroy() {
-    try {
-      this.bc?.close();
-    } catch {
-      // Ignore
-    }
-    for (const conn of this.connections.values()) {
-      try {
-        conn.close();
-      } catch {
-        // Ignore
-      }
-    }
-    this.connections.clear();
-    try {
-      this.peer?.destroy();
-    } catch {
-      // Ignore
-    }
+  private useNetwork() {
+    const peer = new Peer();
+    this.peer = peer;
+    let connected = false;
+    this.timer = setTimeout(() => this.finish('not-found'), NETWORK_WAIT_MS);
+    peer.on('open', () => {
+      if (connected || this.finished) return;
+      const conn = peer.connect(brokerId(this.roomCode), { reliable: true });
+      conn.on('open', () => {
+        connected = true;
+        clearTimeout(this.timer);
+        bindConnection(conn, this.room.connect(networkLink(conn)));
+      });
+    });
+    peer.on('error', (err) => {
+      if (!connected) this.finish(err.type === 'peer-unavailable' ? 'not-found' : 'offline');
+    });
   }
 }

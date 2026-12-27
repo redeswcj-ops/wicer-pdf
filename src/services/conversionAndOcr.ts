@@ -10,13 +10,15 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import * as XLSX from 'xlsx';
+import { OCR_BASE } from './ocrAssets';
 import JSZip from 'jszip';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, StandardFonts, rgb } from 'pdf-lib';
 import { PSM, createWorker } from 'tesseract.js';
-import { DocumentTab, ExtractedTable } from '../types/pdf';
-import { loadPdfProxy, renderPdfPageToDataUrl } from './pdfEngine';
-import { sanitizeWinAnsi } from './demoPdfGenerator';
+import { DocumentTab, ExtractedTable, NativeTextBlock } from '../types/pdf';
+import { toPdfImage } from './images';
+import { detectTablesFromBlocks, loadPdfProxy, renderPdfPageToDataUrl } from './pdfEngine';
+import { sanitizeWinAnsi } from './winAnsi';
+import { createXlsx } from './xlsx';
 
 export function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -29,47 +31,91 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+type PagePart = { block: NativeTextBlock; table?: undefined } | { table: ExtractedTable; block?: undefined };
+
+/**
+ * Contenido de una página en orden de lectura, con cada tabla en su sitio. El texto que ya
+ * está dentro de una tabla no se repite suelto.
+ */
+export function pageParts(tab: DocumentTab, pageIndex: number): PagePart[] {
+  const onPage = tab.nativeTextBlocks.filter((b) => b.pageIndex === pageIndex);
+  const tables = tab.extractedTables.filter((t) => t.pageIndex === pageIndex);
+  const tableOf = new Map<string, ExtractedTable>();
+  // Los documentos guardados con versiones anteriores no anotaban qué bloques forman la tabla.
+  const detected = tables.some((t) => !t.blockIds) ? detectTablesFromBlocks(onPage, pageIndex + 1) : [];
+  tables.forEach((t, i) => (t.blockIds ?? detected[i]?.blockIds ?? []).forEach((id) => tableOf.set(id, t)));
+
+  const parts: PagePart[] = [];
+  const placed = new Set<ExtractedTable>();
+  const place = (table: ExtractedTable) => {
+    if (!placed.has(table)) parts.push({ table });
+    placed.add(table);
+  };
+  onPage
+    .filter((b) => !b.isDeleted && b.currentText.trim())
+    .sort((a, b) => (Math.abs(a.y - b.y) > 0.008 ? a.y - b.y : a.x - b.x))
+    .forEach((block) => {
+      const table = tableOf.get(block.id);
+      if (table) place(table);
+      else parts.push({ block });
+    });
+  tables.forEach(place);
+  return parts;
+}
+
+/** Tamaño de letra más usado: lo que lo supera con claridad es un título. */
+function bodyFontSize(tab: DocumentTab): number {
+  const letters = new Map<number, number>();
+  for (const b of tab.nativeTextBlocks) {
+    const size = Math.round(b.fontSizePt * 2) / 2;
+    letters.set(size, (letters.get(size) ?? 0) + b.currentText.length);
+  }
+  return [...letters].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 11;
+}
+
+const headingLevel = (b: NativeTextBlock, body: number): 0 | 1 | 2 =>
+  b.fontSizePt >= body * 1.5 ? 1 : b.fontSizePt >= body * 1.18 ? 2 : 0;
+
+const WORD_FONTS = { sans: 'Arial', serif: 'Times New Roman', mono: 'Courier New' };
+
+/** El texto casi blanco estaba sobre un fondo de color que Word no tendrá. */
+function wordColor(hex: string): string | undefined {
+  const c = /^#([0-9a-f]{6})$/i.exec(hex)?.[1];
+  if (!c) return undefined;
+  const channels = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16));
+  return Math.min(...channels) > 200 ? undefined : c;
+}
+
 export async function exportTabToWordDocx(tab: DocumentTab): Promise<Blob> {
   const children: Array<Paragraph | DocxTable> = [];
+  const body = bodyFontSize(tab);
 
   for (let p = 0; p < tab.pageCount; p++) {
-    const pageBlocks = tab.nativeTextBlocks
-      .filter((b) => b.pageIndex === p && !b.isDeleted && b.currentText.trim())
-      .sort((a, b) => (Math.abs(a.y - b.y) > 0.008 ? a.y - b.y : a.x - b.x));
-
-    const pageTables = tab.extractedTables.filter((t) => t.pageIndex === p);
-
-    for (const blk of pageBlocks) {
-      const isHeading = blk.fontSizePt >= 12.2 || blk.bold;
-      children.push(
-        new Paragraph({
-          heading: blk.fontSizePt >= 14 ? HeadingLevel.HEADING_1 : isHeading ? HeadingLevel.HEADING_2 : undefined,
-          spacing: { after: 120 },
-          children: [
-            new TextRun({
-              text: blk.currentText,
-              bold: blk.bold,
-              italics: blk.italic,
-              size: Math.round(blk.fontSizePt * 2),
-            }),
-          ],
-        })
-      );
-    }
-
-    // Append structured Word tables for this page
-    for (const tbl of pageTables) {
-      const allRows = [tbl.headers, ...tbl.rows];
-      children.push(
-        new Paragraph({
-          spacing: { before: 180, after: 80 },
-          children: [new TextRun({ text: tbl.title, bold: true, size: 22 })],
-        })
-      );
+    for (const { block, table } of pageParts(tab, p)) {
+      if (block) {
+        const level = headingLevel(block, body);
+        children.push(
+          new Paragraph({
+            heading: level === 1 ? HeadingLevel.HEADING_1 : level === 2 ? HeadingLevel.HEADING_2 : undefined,
+            spacing: { after: 120 },
+            children: [
+              new TextRun({
+                text: block.currentText,
+                bold: block.bold,
+                italics: block.italic,
+                font: WORD_FONTS[block.fontFamily],
+                color: wordColor(block.color),
+                size: Math.round(block.fontSizePt * 2),
+              }),
+            ],
+          })
+        );
+        continue;
+      }
       children.push(
         new DocxTable({
           width: { size: 100, type: WidthType.PERCENTAGE },
-          rows: allRows.map(
+          rows: [table.headers, ...table.rows].map(
             (r, rIdx) =>
               new DocxTableRow({
                 children: r.map(
@@ -84,7 +130,9 @@ export async function exportTabToWordDocx(tab: DocumentTab): Promise<Blob> {
                 ),
               })
           ),
-        })
+        }),
+        // Sin un párrafo en medio, Word une dos tablas seguidas en una sola.
+        new Paragraph({ children: [] })
       );
     }
 
@@ -102,18 +150,11 @@ export async function exportTabToWordDocx(tab: DocumentTab): Promise<Blob> {
   return await Packer.toBlob(doc);
 }
 
-export function exportTablesToExcelXlsx(tab: DocumentTab, customTables?: ExtractedTable[]): Blob {
-  const wb = XLSX.utils.book_new();
-  const tables = customTables && customTables.length > 0 ? customTables : tab.extractedTables;
-
-  if (tables.length > 0) {
-    tables.forEach((tbl, idx) => {
-      const aoa = [tbl.headers, ...tbl.rows];
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      const sheetName = (tbl.title || `Tabla_${idx + 1}`).replace(/[\\/?*[\]:]/g, '').slice(0, 28);
-      XLSX.utils.book_append_sheet(wb, ws, sheetName || `Tabla_${idx + 1}`);
-    });
-  }
+export function exportTablesToExcelXlsx(tab: DocumentTab): Promise<Blob> {
+  const sheets = tab.extractedTables.map((tbl, idx) => ({
+    name: tbl.title || `Tabla ${idx + 1}`,
+    rows: [tbl.headers, ...tbl.rows],
+  }));
 
   // Also add full structured text inventory sheet
   const textRows: string[][] = [['Pagina', 'Posicion_Y', 'Tamano_Pt', 'Texto']];
@@ -122,77 +163,71 @@ export function exportTablesToExcelXlsx(tab: DocumentTab, customTables?: Extract
     .forEach((b) => {
       textRows.push([String(b.pageIndex + 1), b.y.toFixed(3), String(b.fontSizePt), b.currentText]);
     });
-  const wsText = XLSX.utils.aoa_to_sheet(textRows);
-  XLSX.utils.book_append_sheet(wb, wsText, 'Contenido_PDF');
+  sheets.push({ name: 'Contenido_PDF', rows: textRows });
 
-  const outBuf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  return new Blob([outBuf], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
+  return createXlsx(sheets);
 }
 
 export function exportTabToMarkdown(tab: DocumentTab): string {
   const lines: string[] = [`# ${tab.metadata.title || tab.name}`, ''];
+  const body = bodyFontSize(tab);
+  const row = (cells: string[]) => `| ${cells.map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`;
   for (let p = 0; p < tab.pageCount; p++) {
     lines.push(`## Página ${p + 1}`, '');
-    const blocks = tab.nativeTextBlocks
-      .filter((b) => b.pageIndex === p && !b.isDeleted && b.currentText.trim())
-      .sort((a, b) => (Math.abs(a.y - b.y) > 0.008 ? a.y - b.y : a.x - b.x));
-
-    for (const b of blocks) {
-      if (b.fontSizePt >= 13) {
+    for (const { block: b, table } of pageParts(tab, p)) {
+      if (table) {
+        lines.push('', row(table.headers), row(table.headers.map(() => '---')), ...table.rows.map(row), '');
+      } else if (headingLevel(b, body)) {
         lines.push(`### ${b.currentText}`, '');
       } else if (b.bold) {
-        lines.push(`**${b.currentText}**  `);
+        lines.push(`**${b.currentText.trim()}**  `);
       } else {
         lines.push(b.currentText);
       }
     }
     lines.push('');
-
-    const pageTables = tab.extractedTables.filter((t) => t.pageIndex === p);
-    for (const tbl of pageTables) {
-      lines.push(`#### ${tbl.title}`);
-      lines.push(`| ${tbl.headers.join(' | ')} |`);
-      lines.push(`| ${tbl.headers.map(() => '---').join(' | ')} |`);
-      for (const r of tbl.rows) {
-        lines.push(`| ${r.join(' | ')} |`);
-      }
-      lines.push('');
-    }
   }
   return lines.join('\n');
 }
 
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
 export function exportTabToHtml(tab: DocumentTab): string {
-  const md = exportTabToMarkdown(tab);
-  const escaped = md
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .split('\n')
-    .map((line) => {
-      if (line.startsWith('### ')) return `<h3>${line.slice(4)}</h3>`;
-      if (line.startsWith('## ')) return `<h2>${line.slice(3)}</h2>`;
-      if (line.startsWith('# ')) return `<h1>${line.slice(2)}</h1>`;
-      if (!line.trim()) return '<br/>';
-      return `<p>${line}</p>`;
-    })
-    .join('\n');
+  const title = escapeHtml(tab.metadata.title || tab.name);
+  const body = bodyFontSize(tab);
+  const out: string[] = [`<h1>${title}</h1>`];
+  for (let p = 0; p < tab.pageCount; p++) {
+    out.push(`<h2>Página ${p + 1}</h2>`);
+    for (const { block: b, table } of pageParts(tab, p)) {
+      if (table) {
+        const row = (cells: string[], tag: string) =>
+          `<tr>${cells.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join('')}</tr>`;
+        out.push(`<table>${row(table.headers, 'th')}${table.rows.map((r) => row(r, 'td')).join('')}</table>`);
+        continue;
+      }
+      let text = escapeHtml(b.currentText);
+      if (b.italic) text = `<em>${text}</em>`;
+      if (headingLevel(b, body)) out.push(`<h3>${text}</h3>`);
+      else out.push(`<p>${b.bold ? `<strong>${text}</strong>` : text}</p>`);
+    }
+  }
 
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8" />
-<title>${tab.metadata.title || tab.name}</title>
+<title>${title}</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1.5rem; line-height: 1.6; color: #1e293b; }
   h1, h2, h3 { color: #0f172a; }
   h2 { border-bottom: 1px solid #e2e8f0; padding-bottom: 0.35rem; margin-top: 2rem; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #cbd5e1; padding: 0.35rem 0.6rem; text-align: left; }
 </style>
 </head>
 <body>
-${escaped}
+${out.join('\n')}
 </body>
 </html>`;
 }
@@ -211,9 +246,8 @@ export async function exportAllPagesAsImagesZip(pdfBytes: Uint8Array, baseName: 
 export async function createPdfFromImages(files: File[]): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   for (const file of files) {
-    const buf = new Uint8Array(await file.arrayBuffer());
-    const isPng = file.type.includes('png') || file.name.toLowerCase().endsWith('.png');
-    const embedded = isPng ? await pdfDoc.embedPng(buf) : await pdfDoc.embedJpg(buf);
+    const { bytes, isPng } = await toPdfImage(file);
+    const embedded = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
     const { width, height } = embedded.scale(1);
     const page = pdfDoc.addPage([width, height]);
     page.drawImage(embedded, { x: 0, y: 0, width, height });
@@ -221,35 +255,68 @@ export async function createPdfFromImages(files: File[]): Promise<Uint8Array> {
   return await pdfDoc.save();
 }
 
+/** Reparte un texto en renglones que caben en `width`; parte las palabras que no caben enteras. */
+export function wrapText(text: string, font: PDFFont, size: number, width: number): string[] {
+  const fits = (s: string) => font.widthOfTextAtSize(s, size) <= width;
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/(?<=\s)(?=\S)/)) {
+    if (fits((line + word).trimEnd())) {
+      line += word;
+      continue;
+    }
+    if (line.trim()) lines.push(line.trimEnd());
+    line = word;
+    while (!fits(line.trimEnd())) {
+      let n = line.length - 1;
+      while (n > 1 && !fits(line.slice(0, n))) n--;
+      lines.push(line.slice(0, n));
+      line = line.slice(n);
+    }
+  }
+  if (line.trim() || lines.length === 0) lines.push(line.trimEnd());
+  return lines;
+}
+
 export async function createPdfFromMarkdownText(title: string, content: string): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(sanitizeWinAnsi(title));
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const mono = await pdfDoc.embedFont(StandardFonts.Courier);
+  const [pageW, pageH, margin, top, bottom] = [595.28, 841.89, 45, 790, 55];
 
-  let page = pdfDoc.addPage([595.28, 841.89]);
-  let y = 790;
+  let page = pdfDoc.addPage([pageW, pageH]);
+  let y = top;
+  let inCode = false;
 
-  const rawLines = content.split(/\r?\n/);
-  for (const raw of rawLines) {
-    if (y < 55) {
-      page = pdfDoc.addPage([595.28, 841.89]);
-      y = 790;
+  for (const raw of content.split(/\r?\n/)) {
+    if (/^\s*```/.test(raw)) {
+      inCode = !inCode;
+      continue;
     }
-    const isH1 = raw.startsWith('# ');
-    const isH2 = raw.startsWith('## ');
-    const clean = sanitizeWinAnsi(raw.replace(/^#{1,3}\s+/, ''));
-    const fSize = isH1 ? 16 : isH2 ? 13 : 10.5;
-    if (clean.trim()) {
-      page.drawText(clean.slice(0, 95), {
-        x: 45,
-        y,
-        size: fSize,
-        font: isH1 || isH2 ? bold : font,
-        color: rgb(0.12, 0.16, 0.24),
-      });
-    }
-    y -= fSize * 1.65;
+    const heading = inCode ? null : /^(#{1,6})\s+(.*)$/.exec(raw);
+    const bullet = inCode || heading ? null : /^(\s*)(?:[-*+]|(\d+[.)]))\s+(.*)$/.exec(raw);
+    const plain = (s: string) =>
+      inCode ? s : s.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/`([^`]+)`/g, '$1');
+    const size = heading ? [16, 13, 11.5][Math.min(2, heading[1].length - 1)] : 10.5;
+    const face = heading ? bold : inCode ? mono : font;
+    const marker = bullet ? `${bullet[2] ?? '•'} ` : '';
+    const nested = bullet ? Math.min(4, Math.floor(bullet[1].replace(/\t/g, '  ').length / 2)) * 14 : 0;
+    const left = margin + nested + (marker ? Math.max(12, face.widthOfTextAtSize(marker, size)) : 0);
+    const text = sanitizeWinAnsi(plain(heading?.[2] ?? bullet?.[3] ?? raw)).replace(/\t/g, '    ');
+
+    wrapText(text, face, size, pageW - margin - left).forEach((line, i) => {
+      if (y < bottom) {
+        page = pdfDoc.addPage([pageW, pageH]);
+        y = top;
+      }
+      const style = { y, size, font: face, color: rgb(0.12, 0.16, 0.24) };
+      if (i === 0 && marker) page.drawText(marker, { ...style, x: margin + nested });
+      if (line.trim()) page.drawText(line, { ...style, x: left });
+      y -= size * 1.4;
+    });
+    y -= size * 0.25;
   }
 
   return await pdfDoc.save();
@@ -386,29 +453,26 @@ export async function runLocalOcrOnPdfPage(
 
   const qualityPresets: Record<
     OcrQualityMode,
-    { scale: number; dpi: string; langPath: string; label: string; enhance: boolean; strong: boolean }
+    { scale: number; dpi: string; label: string; enhance: boolean; strong: boolean }
   > = {
     fast: {
       scale: 2.2,
       dpi: '200',
-      langPath: 'https://tessdata.projectnaptha.com/4.0.0_fast',
-      label: 'Rápido (200 DPI · Fast)',
+      label: 'Rápido',
       enhance: false,
       strong: false,
     },
     balanced: {
       scale: 3.2,
       dpi: '300',
-      langPath: 'https://tessdata.projectnaptha.com/4.0.0',
-      label: 'Equilibrado (300 DPI · Estándar)',
+      label: 'Equilibrado',
       enhance: true,
       strong: false,
     },
     ultra: {
       scale: 4.2,
       dpi: '420',
-      langPath: 'https://tessdata.projectnaptha.com/4.0.0_best',
-      label: 'Ultra Precisión (420 DPI · LSTM Best)',
+      label: 'Máxima precisión',
       enhance: true,
       strong: true,
     },
@@ -419,7 +483,7 @@ export async function runLocalOcrOnPdfPage(
   const baseVp = page.getViewport({ scale: 1 });
 
   const preset = qualityPresets[quality];
-  onProgress?.(6, `Renderizando página a ${preset.dpi} DPI (${preset.label})...`);
+  onProgress?.(6, 'Preparando la página…');
 
   const vp = page.getViewport({ scale: preset.scale });
   const colorCanvas = document.createElement('canvas');
@@ -432,18 +496,20 @@ export async function runLocalOcrOnPdfPage(
 
   const ocrInputCanvas = preset.enhance ? createEnhancedOcrCanvas(colorCanvas, preset.strong) : colorCanvas;
 
-  onProgress?.(
-    18,
-    quality === 'ultra'
-      ? 'Cargando red neuronal completa tessdata_best (se guarda en caché tras la 1ª vez)...'
-      : 'Iniciando motor OCR local...'
-  );
+  onProgress?.(18, 'Preparando el lector de texto…');
 
   const worker = await createWorker(lang, 1, {
-    langPath: preset.langPath,
+    // Todo sale del propio dominio. Los tres niveles leen el mismo modelo de idioma y cambian la
+    // resolución y la limpieza de la imagen, así que no hay copias que puedan confundirse.
+    workerPath: `${OCR_BASE}/worker.min.js`,
+    corePath: OCR_BASE,
+    langPath: OCR_BASE,
+    workerBlobURL: false,
+    // La copia para usarlo sin conexión la guarda el Service Worker.
+    cacheMethod: 'none',
     logger: (m) => {
       if (typeof m.progress === 'number') {
-        onProgress?.(Math.min(96, Math.round(18 + m.progress * 78)), m.status || 'Reconociendo celdas y texto...');
+        onProgress?.(Math.min(96, Math.round(18 + m.progress * 78)), m.status === 'recognizing text' ? 'Reconociendo el texto…' : 'Preparando el lector de texto…');
       }
     },
   });

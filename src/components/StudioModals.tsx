@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   ArrowLeft,
@@ -17,7 +17,6 @@ import {
   ScanText,
   Scissors,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -29,6 +28,8 @@ import {
   HeaderFooterConfig,
   WatermarkConfig,
 } from '../types/pdf';
+import { PageThumb } from './pages';
+import { toPdfImageUrl } from '../services/images';
 import { removeWhiteBackgroundFromSignature } from '../services/securityAndPii';
 import { PageDiffReport, compareTwoPdfs } from '../services/aecAndCompare';
 import {
@@ -39,7 +40,8 @@ import {
   runLocalOcrOnPdfPage,
 } from '../services/conversionAndOcr';
 import { extractSpeedReaderStream } from '../services/beyondIntelligence';
-import { renderPdfPageToDataUrl } from '../services/pdfEngine';
+import { DEFAULT_BATES, DEFAULT_HEADER_FOOTER, DEFAULT_WATERMARK } from '../services/documentDefaults';
+import { Overlay } from './dialogs';
 
 export type ActiveModalType =
   | 'none'
@@ -51,6 +53,18 @@ export type ActiveModalType =
   | 'command'
   | 'markdown-create'
   | 'watermark-bates';
+
+const MODAL_LABELS: Record<ActiveModalType, string> = {
+  none: '',
+  signature: 'Firma',
+  compare: 'Comparar documentos',
+  ocr: 'Reconocer texto',
+  rsvp: 'Lectura rápida',
+  organizer: 'Organizar páginas',
+  command: 'Buscar una acción',
+  'markdown-create': 'Crear PDF desde texto',
+  'watermark-bates': 'Marca de agua y numeración',
+};
 
 interface CommandActionItem {
   id: string;
@@ -75,37 +89,6 @@ interface StudioModalsProps {
   commands: CommandActionItem[];
 }
 
-const FALLBACK_WM: WatermarkConfig = {
-  enabled: false,
-  text: 'CONFIDENCIAL',
-  color: '#64748b',
-  opacity: 0.22,
-  fontSize: 54,
-  rotation: 38,
-  tiled: false,
-};
-
-const FALLBACK_HF: HeaderFooterConfig = {
-  enabled: false,
-  headerLeft: '',
-  headerCenter: '',
-  headerRight: '{date}',
-  footerLeft: 'WICER PDF',
-  footerCenter: '',
-  footerRight: 'Página {page} de {total}',
-  fontSize: 9,
-  color: '#475569',
-};
-
-const FALLBACK_BT: BatesConfig = {
-  enabled: false,
-  prefix: 'EXP-2026-',
-  startNumber: 1,
-  digits: 6,
-  suffix: '',
-  position: 'top-right',
-};
-
 export const StudioModals: React.FC<StudioModalsProps> = ({
   modal,
   onClose,
@@ -125,6 +108,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
   const [sigInk, setSigInk] = useState('#0f172a');
   const [typedSig, setTypedSig] = useState('Alejandro Mendoza');
   const [uploadedSig, setUploadedSig] = useState<string>('');
+  const [sigError, setSigError] = useState('');
   const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingSig = useRef(false);
 
@@ -143,14 +127,13 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
   const [wpm, setWpm] = useState(420);
   const [rsvpPlaying, setRsvpPlaying] = useState(false);
   const [rsvpIdx, setRsvpIdx] = useState(0);
-  const rsvpTokens = tab ? extractSpeedReaderStream(tab) : [];
+  const rsvpTokens = useMemo(() => (tab && modal === 'rsvp' ? extractSpeedReaderStream(tab) : []), [tab, modal]);
 
-  const [orgThumbs, setOrgThumbs] = useState<string[]>([]);
   const [selectedOrgPages, setSelectedOrgPages] = useState<number[]>([0]);
 
-  const [wmDraft, setWmDraft] = useState<WatermarkConfig>(tab?.watermark || FALLBACK_WM);
-  const [hfDraft, setHfDraft] = useState<HeaderFooterConfig>(tab?.headerFooter || FALLBACK_HF);
-  const [btDraft, setBtDraft] = useState<BatesConfig>(tab?.bates || FALLBACK_BT);
+  const [wmDraft, setWmDraft] = useState<WatermarkConfig>(tab?.watermark || DEFAULT_WATERMARK);
+  const [hfDraft, setHfDraft] = useState<HeaderFooterConfig>(tab?.headerFooter || DEFAULT_HEADER_FOOTER);
+  const [btDraft, setBtDraft] = useState<BatesConfig>(tab?.bates || DEFAULT_BATES);
 
   const [mdTitle, setMdTitle] = useState('Informe_Ejecutivo_2026');
   const [mdBody, setMdBody] = useState(
@@ -165,7 +148,9 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       setHfDraft(tab.headerFooter);
       setBtDraft(tab.bates);
     }
-  }, [tab, modal]);
+    // Solo al abrir la ventana o cambiar de documento: si no, se perdería lo que se está escribiendo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab?.id, modal]);
 
   useEffect(() => {
     if (modal !== 'rsvp' || !rsvpPlaying) return;
@@ -184,23 +169,6 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
     return () => window.clearTimeout(timer);
   }, [modal, rsvpPlaying, rsvpIdx, wpm, rsvpTokens]);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (modal !== 'organizer' || !pdfProxy) return;
-    (async () => {
-      const list: string[] = [];
-      for (let i = 0; i < pdfProxy.numPages; i++) {
-        const u = await renderPdfPageToDataUrl(pdfProxy, i, 0.32, 'image/jpeg');
-        if (cancelled) return;
-        list.push(u);
-      }
-      if (!cancelled) setOrgThumbs(list);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [modal, pdfProxy, tab?.pdfBytes]);
-
   if (modal === 'none') return null;
 
   const clearSignatureCanvas = () => {
@@ -210,7 +178,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
     ctx?.clearRect(0, 0, c.width, c.height);
   };
 
-  const confirmSignature = () => {
+  const confirmSignature = async () => {
     if (sigMode === 'draw' && sigCanvasRef.current) {
       onSignatureReady(sigCanvasRef.current.toDataURL('image/png'));
       onClose();
@@ -224,6 +192,8 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       ctx.clearRect(0, 0, off.width, off.height);
       ctx.fillStyle = sigInk;
       ctx.font = 'italic 600 52px "Dancing Script", Georgia, serif';
+      // Sin esperar a la letra, la firma podría salir con otra.
+      await document.fonts.load(ctx.font, typedSig || 'Firma').catch(() => []);
       ctx.fillText(typedSig || 'Firma', 24, 92);
       onSignatureReady(off.toDataURL('image/png'));
       onClose();
@@ -248,34 +218,34 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+    <Overlay key={modal} label={MODAL_LABELS[modal]} onClose={onClose} dismissOnBackdrop={modal === 'command'}>
       {/* MODAL 1: eSIGN ELECTRONIC SIGNATURE STUDIO */}
       {modal === 'signature' && tab && (
         <div className="w-full max-w-lg rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <PenTool className="w-4 h-4 text-indigo-600" />
-              <span>Estudio de Firma Electrónica (eSign)</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <PenTool className="w-4 h-4 text-app-accent" />
+              <span>Firmar</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex gap-1 bg-app-card p-1 rounded-lg border border-app-border">
                 {[
                   { id: 'draw' as const, label: 'Manuscrita' },
                   { id: 'type' as const, label: 'Caligráfica' },
-                  { id: 'upload' as const, label: 'Subir Imagen (Sin Fondo)' },
+                  { id: 'upload' as const, label: 'Subir imagen' },
                 ].map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setSigMode(m.id)}
                     className={`px-3 py-1 rounded-md text-xs font-medium ${
-                      sigMode === m.id ? 'bg-indigo-600 text-white' : 'text-app-sec hover:text-app-text'
+                      sigMode === m.id ? 'bg-app-accent text-white' : 'text-app-sec hover:text-app-text'
                     }`}
                   >
                     {m.label}
@@ -284,16 +254,26 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
-                {['#0f172a', '#1d4ed8', '#be123c'].map((ink) => (
+                {[
+                  ['#0f172a', 'Negro'],
+                  ['#1d4ed8', 'Azul'],
+                  ['#be123c', 'Rojo'],
+                ].map(([ink, name]) => (
                   <button
                     key={ink}
                     type="button"
                     onClick={() => setSigInk(ink)}
-                    style={{ backgroundColor: ink }}
-                    className={`w-5 h-5 rounded-full border ${
-                      sigInk === ink ? 'ring-2 ring-indigo-500 border-white' : 'border-app-borderstrong'
-                    }`}
-                  />
+                    aria-label={`Tinta: ${name}`}
+                    aria-pressed={sigInk === ink}
+                    className="grid place-items-center w-8 h-8 max-md:w-11 max-md:h-11 rounded-full"
+                  >
+                    <span
+                      style={{ backgroundColor: ink }}
+                      className={`w-5 h-5 rounded-full border ${
+                        sigInk === ink ? 'ring-2 ring-app-accent border-white' : 'border-app-borderstrong'
+                      }`}
+                    />
+                  </button>
                 ))}
               </div>
             </div>
@@ -335,9 +315,9 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   className="w-full bg-white rounded-xl border-2 border-dashed border-app-borderstrong cursor-crosshair shadow-inner touch-none"
                 />
                 <div className="flex justify-between text-xs text-app-muted">
-                  <span>Dibuja tu firma con el ratón o trackpad</span>
-                  <button type="button" onClick={clearSignatureCanvas} className="text-rose-600 font-semibold hover:underline">
-                    Limpiar lienzo
+                  <span>Dibuja tu firma</span>
+                  <button type="button" onClick={clearSignatureCanvas} className="text-app-danger font-semibold hover:underline">
+                    Borrar trazo
                   </button>
                 </div>
               </div>
@@ -363,27 +343,33 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
 
             {sigMode === 'upload' && (
               <div className="space-y-3">
-                <label className="flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-app-borderstrong bg-app-card hover:border-indigo-500 cursor-pointer">
-                  <Upload className="w-6 h-6 text-indigo-600 mb-1.5" />
+                <label className="flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-app-borderstrong bg-app-card hover:border-app-accent cursor-pointer">
+                  <Upload className="w-6 h-6 text-app-accent mb-1.5" />
                   <span className="text-xs text-app-sec px-4 text-center">
                     Sube foto de tu firma en papel (eliminamos el fondo blanco automáticamente)
                   </span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.webp,.heic,.heif"
                     className="hidden"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const file = e.target.files?.[0];
+                      e.target.value = '';
                       if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = async () => {
-                        const cleanPng = await removeWhiteBackgroundFromSignature(String(reader.result));
-                        setUploadedSig(cleanPng);
-                      };
-                      reader.readAsDataURL(file);
+                      setSigError('');
+                      try {
+                        setUploadedSig(await removeWhiteBackgroundFromSignature(await toPdfImageUrl(file)));
+                      } catch (err) {
+                        setSigError(err instanceof Error && err.message ? err.message : 'No se pudo leer la imagen.');
+                      }
                     }}
                   />
                 </label>
+                {sigError && (
+                  <p role="alert" className="text-sm text-app-danger">
+                    {sigError}
+                  </p>
+                )}
                 {uploadedSig && (
                   <div className="p-2 bg-white border border-app-border rounded-lg flex justify-center">
                     <img src={uploadedSig} alt="Firma sin fondo" className="h-20 object-contain" />
@@ -403,9 +389,9 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
               <button
                 type="button"
                 onClick={confirmSignature}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-app-accent hover:bg-app-accenthover text-white"
               >
-                Usar Firma (Clic sobre el PDF para colocar)
+                Usar firma
               </button>
             </div>
           </div>
@@ -416,20 +402,20 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'compare' && tab && (
         <div className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <GitCompare className="w-4 h-4 text-teal-600" />
-              <span>Estudio de Comparación Visual y Semántica de Versiones PDF</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <GitCompare className="w-4 h-4 text-app-accent" />
+              <span>Comparar dos versiones</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-4 border-b border-app-border flex flex-wrap items-center justify-between gap-3 bg-app-panel">
             <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer shadow-2xs">
+              <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app-accent hover:bg-app-accenthover text-white text-xs font-semibold cursor-pointer shadow-2xs">
                 <Upload className="w-3.5 h-3.5" />
-                <span>Subir Segundo PDF (Versión B)</span>
+                <span>Elegir el segundo PDF</span>
                 <input
                   type="file"
                   accept="application/pdf"
@@ -451,7 +437,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     type="button"
                     onClick={() => setDiffView('heatmap')}
                     className={`px-2.5 py-1 rounded font-medium ${
-                      diffView === 'heatmap' ? 'bg-indigo-600 text-white' : 'text-app-sec'
+                      diffView === 'heatmap' ? 'bg-app-accent text-white' : 'text-app-sec'
                     }`}
                   >
                     Mapa de Calor Superpuesto
@@ -460,7 +446,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     type="button"
                     onClick={() => setDiffView('side-by-side')}
                     className={`px-2.5 py-1 rounded font-medium ${
-                      diffView === 'side-by-side' ? 'bg-indigo-600 text-white' : 'text-app-sec'
+                      diffView === 'side-by-side' ? 'bg-app-accent text-white' : 'text-app-sec'
                     }`}
                   >
                     Lado a Lado
@@ -484,13 +470,13 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
 
           <div className="flex-1 overflow-y-auto p-5">
             {diffLoading ? (
-              <div className="py-16 text-center text-sm text-indigo-600 font-semibold animate-pulse">
+              <div className="py-16 text-center text-sm text-app-accent font-semibold animate-pulse">
                 Escaneando diferencias píxel a píxel y cláusulas textuales entre ambas versiones...
               </div>
             ) : diffReports.length === 0 ? (
               <div className="py-14 text-center text-app-sec text-xs space-y-2">
                 <p>
-                  Pulsa <strong>"Subir Segundo PDF (Versión B)"</strong> para comparar el documento actual con otra versión.
+                  Pulsa <strong>"Elegir el segundo PDF"</strong> para comparar el documento actual con otra versión.
                 </p>
                 <p className="text-app-muted">
                   Detecta modificaciones numéricas, cláusulas contractuales alteradas y cambios geométricos en planos AEC.
@@ -512,11 +498,11 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
                           <div>
-                            <div className="text-[11px] font-semibold text-app-sec mb-1 text-center">Versión A (Actual)</div>
+                            <div className="text-xs font-semibold text-app-sec mb-1 text-center">Versión actual</div>
                             <img src={rep.imgDataUrlA} alt="Version A" className="max-h-[54vh] object-contain rounded shadow-xs" />
                           </div>
                           <div>
-                            <div className="text-[11px] font-semibold text-emerald-600 mb-1 text-center">Versión B (Comparada)</div>
+                            <div className="text-xs font-semibold text-app-accent mb-1 text-center">Segunda versión</div>
                             <img src={rep.imgDataUrlB} alt="Version B" className="max-h-[54vh] object-contain rounded shadow-xs" />
                           </div>
                         </div>
@@ -526,37 +512,37 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     <div className="space-y-3 text-xs">
                       <div className="p-3 rounded-xl bg-app-card border border-app-border">
                         <div className="text-app-muted">Variación Visual en Página {rep.pageNumber}</div>
-                        <div className="text-xl font-bold text-app-text mt-0.5">{rep.changedPixelRatioPct}%</div>
-                        <div className="text-[11px] text-app-sec mt-1">
-                          <span className="text-emerald-600 font-bold">Verde</span> = Añadido en Versión B ·{' '}
-                          <span className="text-rose-600 font-bold">Rojo</span> = Eliminado de Versión A
+                        <div className="text-xl font-semibold text-app-text mt-0.5">{rep.changedPixelRatioPct}%</div>
+                        <div className="text-xs text-app-sec mt-1">
+                          <span className="text-app-accent font-semibold">Verde</span> = Añadido en Versión B ·{' '}
+                          <span className="text-app-danger font-semibold">Rojo</span> = Eliminado de Versión A
                         </div>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
-                        <div className="font-bold text-emerald-700">
+                      <div className="p-3 rounded-xl bg-app-accentsoft border border-app-accent/30 space-y-1.5">
+                        <div className="font-semibold text-app-accent">
                           Líneas / Cifras Nuevas en B ({rep.addedLines.length})
                         </div>
                         {rep.addedLines.length === 0 ? (
-                          <div className="text-app-muted text-[11px]">Sin adiciones textuales en esta página.</div>
+                          <div className="text-app-muted text-xs">Sin texto añadido en esta página.</div>
                         ) : (
                           rep.addedLines.map((ln, i) => (
-                            <div key={i} className="text-[11px] text-app-text bg-app-panel border border-emerald-500/20 p-1.5 rounded">
+                            <div key={i} className="text-xs text-app-text bg-app-panel border border-app-accent/20 p-1.5 rounded">
                               + {ln}
                             </div>
                           ))
                         )}
                       </div>
 
-                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-1.5">
-                        <div className="font-bold text-rose-600">
+                      <div className="p-3 rounded-xl bg-app-dangersoft border border-app-danger/30 space-y-1.5">
+                        <div className="font-semibold text-app-danger">
                           Líneas / Cifras Originales en A ({rep.removedLines.length})
                         </div>
                         {rep.removedLines.length === 0 ? (
-                          <div className="text-app-muted text-[11px]">Sin eliminaciones textuales en esta página.</div>
+                          <div className="text-app-muted text-xs">Sin texto eliminado en esta página.</div>
                         ) : (
                           rep.removedLines.map((ln, i) => (
-                            <div key={i} className="text-[11px] text-app-text bg-app-panel border border-rose-500/20 p-1.5 rounded">
+                            <div key={i} className="text-xs text-app-text bg-app-panel border border-app-danger/20 p-1.5 rounded">
                               - {ln}
                             </div>
                           ))
@@ -571,28 +557,28 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: MULTI-TIER OCR ENGINE (FAST / BALANCED / ULTRA 420 DPI BEST / AI VISION) */}
+      {/* MODAL 3: MULTI-TIER OCR ENGINE */}
       {modal === 'ocr' && tab && (
         <div className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border shrink-0">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <ScanText className="w-4 h-4 text-indigo-600" />
-              <span>Motor OCR Configurable (Página {tab.currentPage + 1})</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <ScanText className="w-4 h-4 text-app-accent" />
+              <span>Reconocer texto (página {tab.currentPage + 1})</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto">
-            {/* OCR Power Level Selector (100% Local, Zero API Keys!) */}
+            {/* Nivel de precisión del OCR */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-app-muted">
-                  Potencia del Motor OCR Local
+                <span className="text-xs font-semibold text-app-muted">
+                  Precisión
                 </span>
-                <span className="text-[10px] font-semibold text-emerald-600">
-                  100% Privado en tu dispositivo · Sin claves
+                <span className="text-xs font-semibold text-app-accent">
+                  En tu dispositivo
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -600,20 +586,17 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   {
                     id: 'fast' as const,
                     title: 'Rápido',
-                    badge: '200 DPI · ~4s',
-                    desc: 'Modelo ligero para texto normal y documentos limpios.',
+                    desc: 'Para textos nítidos y sencillos.',
                   },
                   {
                     id: 'balanced' as const,
                     title: 'Equilibrado',
-                    badge: '300 DPI · ~10s',
-                    desc: 'Estándar + contraste adaptativo para contratos y facturas.',
+                    desc: 'Para contratos y facturas.',
                   },
                   {
                     id: 'ultra' as const,
-                    title: 'Ultra Precisión',
-                    badge: '420 DPI · Best',
-                    desc: 'Red neuronal completa + nitidez para letras diminutas y tablas densas.',
+                    title: 'Máxima precisión',
+                    desc: 'Para letra pequeña y tablas densas. Tarda más.',
                   },
                 ].map((tier) => (
                   <button
@@ -622,17 +605,14 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     onClick={() => setOcrQuality(tier.id)}
                     className={`text-left p-2.5 rounded-xl border transition-all ${
                       ocrQuality === tier.id
-                        ? 'bg-indigo-500/12 border-indigo-500 shadow-2xs'
+                        ? 'bg-app-accentsoft border-app-accent shadow-2xs'
                         : 'bg-app-card border-app-border hover:border-app-borderstrong'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold text-app-text">{tier.title}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 font-semibold">
-                        {tier.badge}
-                      </span>
+                      <span className="font-semibold text-app-text">{tier.title}</span>
                     </div>
-                    <p className="text-[11px] text-app-sec mt-1 leading-snug">{tier.desc}</p>
+                    <p className="text-xs text-app-sec mt-1 leading-snug">{tier.desc}</p>
                   </button>
                 ))}
               </div>
@@ -656,8 +636,8 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   className="bg-app-card border border-app-border rounded-lg px-2.5 py-2 text-app-text"
                   title="Modo de segmentación de página"
                 >
-                  <option value="table-form">Modo: Tablas y Formularios</option>
-                  <option value="auto">Modo: Párrafos / Artículos</option>
+                  <option value="table-form">Tablas y formularios</option>
+                  <option value="auto">Párrafos</option>
                 </select>
               </div>
 
@@ -684,14 +664,14 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     setOcrProgress(null);
                   }
                 }}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-2xs"
+                className="px-4 py-2 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold shadow-2xs"
               >
-                Iniciar Escaneo OCR Local
+                Reconocer texto
               </button>
             </div>
 
             {ocrError && (
-              <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/35 text-rose-600 font-medium">
+              <div className="p-3 rounded-xl bg-app-dangersoft border border-app-danger/35 text-app-danger font-medium">
                 {ocrError}
               </div>
             )}
@@ -700,17 +680,17 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
               <div className="space-y-1.5 p-3 rounded-xl bg-app-card border border-app-border">
                 <div className="flex justify-between text-app-sec">
                   <span>{ocrProgress.status}</span>
-                  <span className="font-mono font-bold">{ocrProgress.pct}%</span>
+                  <span className="font-mono font-semibold">{ocrProgress.pct}%</span>
                 </div>
                 <div className="w-full h-2 bg-app-panel border border-app-border rounded-full overflow-hidden">
-                  <div style={{ width: `${ocrProgress.pct}%` }} className="h-full bg-indigo-600 transition-all" />
+                  <div style={{ width: `${ocrProgress.pct}%` }} className="h-full bg-app-accent transition-all" />
                 </div>
               </div>
             )}
 
             {ocrResult && (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-600 font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-app-accent font-semibold">
                   <span>
                     {ocrResult.engineLabel} · Precisión {ocrResult.confidence}% ({ocrResult.lines.length} bloques/celdas)
                   </span>
@@ -735,7 +715,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                       onInjectOcrResult(ocrResult);
                       onClose();
                     }}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                    className="px-4 py-2 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold"
                   >
                     Activar Capa Editable (Sin Alterar Diseño)
                   </button>
@@ -750,11 +730,11 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'rsvp' && tab && (
         <div className="w-full max-w-xl rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <Zap className="w-4 h-4 text-amber-500" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <Zap className="w-4 h-4 text-app-warn" />
               <span>Lector Rápido Cognitivo RSVP ({wpm} PPM)</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -767,12 +747,12 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                 return (
                   <div className="text-3xl sm:text-4xl font-mono tracking-wide select-none text-app-text">
                     <span>{token.slice(0, orpIdx)}</span>
-                    <span className="text-rose-600 font-extrabold underline">{token[orpIdx] || ''}</span>
+                    <span className="text-app-danger font-semibold underline">{token[orpIdx] || ''}</span>
                     <span>{token.slice(orpIdx + 1)}</span>
                   </div>
                 );
               })()}
-              <span className="absolute bottom-2 right-3 text-[11px] font-mono text-app-muted">
+              <span className="absolute bottom-2 right-3 text-xs font-mono text-app-muted">
                 Palabra {rsvpIdx + 1} / {Math.max(1, rsvpTokens.length)} · Pág.{' '}
                 {(rsvpTokens[rsvpIdx]?.pageIndex ?? 0) + 1}
               </span>
@@ -784,7 +764,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
               max={Math.max(0, rsvpTokens.length - 1)}
               value={rsvpIdx}
               onChange={(e) => setRsvpIdx(Number(e.target.value))}
-              className="w-full accent-indigo-600"
+              className="w-full accent-app-accent"
             />
 
             <div className="flex items-center justify-between">
@@ -792,7 +772,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                 <button
                   type="button"
                   onClick={() => setRsvpPlaying((p) => !p)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-app-accent hover:bg-app-accenthover text-white text-xs font-semibold"
                 >
                   {rsvpPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                   <span>{rsvpPlaying ? 'Pausar' : 'Iniciar Lectura'}</span>
@@ -819,9 +799,9 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   step={30}
                   value={wpm}
                   onChange={(e) => setWpm(Number(e.target.value))}
-                  className="w-28 accent-amber-500"
+                  className="w-28 accent-app-warn"
                 />
-                <span className="font-mono font-bold text-amber-600">{wpm} PPM</span>
+                <span className="font-mono font-semibold text-app-warn">{wpm} PPM</span>
               </div>
             </div>
           </div>
@@ -832,11 +812,11 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'organizer' && tab && (
         <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <Layers className="w-4 h-4 text-indigo-600" />
-              <span>Organizador Visual de Páginas, Reordenación & Split</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <Layers className="w-4 h-4 text-app-accent" />
+              <span>Organizar páginas</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -852,10 +832,10 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                 onExtractPages([...selectedOrgPages].sort((a, b) => a - b));
                 onClose();
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-40"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold disabled:opacity-40"
             >
               <Scissors className="w-3.5 h-3.5" />
-              <span>Extraer / Dividir Selección en Nueva Pestaña</span>
+              <span>Extraer la selección</span>
             </button>
           </div>
 
@@ -871,14 +851,14 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     )
                   }
                   className={`p-3 rounded-xl border cursor-pointer transition-all ${
-                    isSel ? 'bg-indigo-500/15 border-indigo-500 shadow-xs' : 'bg-app-panel border-app-border'
+                    isSel ? 'bg-app-accentsoft border-app-accent shadow-xs' : 'bg-app-panel border-app-border'
                   }`}
                 >
                   <div className="aspect-[1/1.414] bg-white rounded overflow-hidden mb-2 shadow-xs border border-black/5">
-                    {orgThumbs[idx] && <img src={orgThumbs[idx]} alt={`P.${idx + 1}`} className="w-full h-full object-contain" />}
+                    <PageThumb pdfProxy={pdfProxy} pageIndex={idx} scale={0.32} />
                   </div>
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-app-text">Pág. {idx + 1}</span>
+                    <span className="font-semibold text-app-text">Pág. {idx + 1}</span>
                     <div className="flex items-center gap-1 text-app-sec" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
@@ -903,7 +883,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                         <button
                           type="button"
                           onClick={() => onDeletePage(idx)}
-                          className="p-1 hover:bg-rose-500/15 text-rose-600 rounded"
+                          className="p-1 hover:bg-app-dangersoft text-app-danger rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -921,24 +901,24 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'watermark-bates' && tab && (
         <div className="w-full max-w-xl rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <Hash className="w-4 h-4 text-indigo-600" />
-              <span>Marca de Agua, Encabezado/Pie y Foliado Legal Bates</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <Hash className="w-4 h-4 text-app-accent" />
+              <span>Marca de agua y numeración</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-5 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
             <div className="p-3.5 rounded-xl bg-app-card border border-app-border space-y-2.5">
-              <label className="flex items-center justify-between font-bold text-app-text">
-                <span>Marca de Agua Corporativa</span>
+              <label className="flex items-center justify-between font-semibold text-app-text">
+                <span>Marca de agua</span>
                 <input
                   type="checkbox"
                   checked={wmDraft.enabled}
                   onChange={(e) => setWmDraft({ ...wmDraft, enabled: e.target.checked })}
-                  className="accent-indigo-600"
+                  className="accent-app-accent"
                 />
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -961,13 +941,13 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-app-card border border-app-border space-y-2.5">
-              <label className="flex items-center justify-between font-bold text-app-text">
+              <label className="flex items-center justify-between font-semibold text-app-text">
                 <span>Encabezados y Pies Dinámicos (usa {'{page}'}, {'{total}'}, {'{date}'})</span>
                 <input
                   type="checkbox"
                   checked={hfDraft.enabled}
                   onChange={(e) => setHfDraft({ ...hfDraft, enabled: e.target.checked })}
-                  className="accent-indigo-600"
+                  className="accent-app-accent"
                 />
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -1017,13 +997,13 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-app-card border border-app-border space-y-2.5">
-              <label className="flex items-center justify-between font-bold text-app-text">
-                <span>Numeración Legal Bates (Foliado Judicial / Auditoría)</span>
+              <label className="flex items-center justify-between font-semibold text-app-text">
+                <span>Numeración de páginas</span>
                 <input
                   type="checkbox"
                   checked={btDraft.enabled}
                   onChange={(e) => setBtDraft({ ...btDraft, enabled: e.target.checked })}
-                  className="accent-indigo-600"
+                  className="accent-app-accent"
                 />
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -1068,7 +1048,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   onUpdateWatermarkBates(wmDraft, hfDraft, btDraft);
                   onClose();
                 }}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold"
               >
                 <Check className="w-3.5 h-3.5" /> Aplicar al Documento
               </button>
@@ -1081,11 +1061,11 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'markdown-create' && (
         <div className="w-full max-w-xl rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-            <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-              <FilePlus2 className="w-4 h-4 text-emerald-600" />
-              <span>Compilar Nuevo PDF desde Markdown / Notas</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+              <FilePlus2 className="w-4 h-4 text-app-accent" />
+              <span>Crear un PDF desde texto</span>
             </div>
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -1118,7 +1098,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                   onCreateNewTabFromBytes(`${mdTitle}.pdf`, bytes);
                   onClose();
                 }}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                className="px-4 py-2 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold"
               >
                 Generar PDF y Abrir Pestaña
               </button>
@@ -1131,7 +1111,7 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
       {modal === 'command' && (
         <div className="w-full max-w-lg rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
           <div className="flex items-center gap-2.5 px-4 py-3 bg-app-topbar border-b border-app-border">
-            <Search className="w-4 h-4 text-indigo-600" />
+            <Search className="w-4 h-4 text-app-accent" />
             <input
               type="text"
               autoFocus
@@ -1140,10 +1120,10 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') onClose();
               }}
-              placeholder="Escribe cualquier herramienta o acción (ej. OCR, PII, Bates, Word, Tema)..."
+              placeholder="Escribe cualquier herramienta o acción (p. ej. firmar, Word, tema)"
               className="flex-1 bg-transparent text-sm text-app-text placeholder:text-app-muted focus:outline-none"
             />
-            <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+            <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -1163,15 +1143,15 @@ export const StudioModals: React.FC<StudioModalsProps> = ({
                     onClose();
                     cmd.run();
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-app-text hover:bg-indigo-600 hover:text-white transition-colors"
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-app-text hover:bg-app-accenthover hover:text-white transition-colors"
                 >
                   <span className="font-medium">{cmd.label}</span>
-                  <span className="text-[10px] font-mono opacity-75">{cmd.category}</span>
+                  <span className="text-xs opacity-75">{cmd.category}</span>
                 </button>
               ))}
           </div>
         </div>
       )}
-    </div>
+    </Overlay>
   );
 };

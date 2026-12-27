@@ -1,4 +1,4 @@
-import { EncryptPDFOptions, encryptPDF } from '@pdfsmaller/pdf-encrypt-lite';
+import { EncryptPDFOptions, encryptPDF } from '@pdfsmaller/pdf-encrypt';
 
 export interface PdfPasswordProtectionConfig {
   mode: 'standard-pdf' | 'aes256-vault' | 'aes256-html-capsule';
@@ -38,7 +38,7 @@ async function deriveAes256Key(password: string, salt: Uint8Array): Promise<Cryp
 }
 
 /**
- * Encrypts a compiled PDF as a standard ISO 32000 password-protected .pdf
+ * Encrypts a compiled PDF as a standard password-protected .pdf (AES-256, ISO 32000-2 R6)
  * compatible with Adobe Acrobat, Foxit PDF, Chrome, Edge, and macOS Preview.
  */
 export async function encryptStandardPasswordPdf(
@@ -46,7 +46,8 @@ export async function encryptStandardPasswordPdf(
   cfg: PdfPasswordProtectionConfig
 ): Promise<Uint8Array> {
   const opts: EncryptPDFOptions = {
-    ownerPassword: cfg.ownerPassword.trim() || cfg.userPassword.trim(),
+    algorithm: 'AES-256',
+    ownerPassword: cfg.ownerPassword || cfg.userPassword,
     allowPrinting: cfg.allowPrinting,
     allowHighQualityPrint: cfg.allowPrinting,
     allowCopying: cfg.allowCopying,

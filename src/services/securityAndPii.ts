@@ -1,4 +1,4 @@
-import { CryptoSealInfo, NativeTextBlock, PdfOverlayObject } from '../types/pdf';
+import { NativeTextBlock, PdfOverlayObject } from '../types/pdf';
 
 export interface PiiDetectionResult {
   id: string;
@@ -37,9 +37,35 @@ const PII_PATTERNS: Array<{
   },
   {
     category: 'IMPORTE',
-    regex: /\b\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?\s?(?:EUR|USD|€|\$)\b/g,
+    regex: /(?:(?:€|\$|\b(?:EUR|USD))\s?(?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?(?!\d)|(?<![\d.,])(?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?\s?(?:€|\$|(?:EUR|USD|euros?)\b))/gi,
   },
 ];
+
+let measurer: CanvasRenderingContext2D | null | undefined;
+
+/** Ancho relativo de un texto con la letra del bloque; sin lienzo, por número de caracteres. */
+function textWidth(blk: NativeTextBlock, text: string): number {
+  if (measurer === undefined) {
+    measurer = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  }
+  if (!measurer) return text.length;
+  const family = { sans: 'Helvetica, Arial, sans-serif', serif: '"Times New Roman", serif', mono: '"Courier New", monospace' };
+  measurer.font = `${blk.italic ? 'italic ' : ''}${blk.bold ? 'bold ' : ''}100px ${family[blk.fontFamily]}`;
+  return measurer.measureText(text).width;
+}
+
+/** Zona que ocupa un trozo del texto, con margen de una letra: tapar de más es mejor que dejar algo a la vista. */
+function matchBox(blk: NativeTextBlock, index: number, length: number): { x: number; width: number } {
+  const text = blk.currentText;
+  // En un texto girado las letras no avanzan de izquierda a derecha: se tapa entero.
+  if (blk.rotation) return { x: blk.x, width: blk.width };
+  const total = textWidth(blk, text) || 1;
+  const margin = blk.width / Math.max(1, text.length);
+  const from = blk.x + (blk.width * textWidth(blk, text.slice(0, index))) / total;
+  const to = blk.x + (blk.width * textWidth(blk, text.slice(0, index + length))) / total;
+  const x = Math.max(0, from - (index > 0 ? margin : 0.003));
+  return { x, width: Math.min(1 - x, Math.max(0.035, to + margin - x)) };
+}
 
 export function scanDocumentForPii(
   blocks: NativeTextBlock[],
@@ -51,7 +77,6 @@ export function scanDocumentForPii(
   for (const blk of blocks) {
     if (blk.isDeleted || !blk.currentText.trim()) continue;
     const text = blk.currentText;
-    const totalLen = Math.max(1, text.length);
 
     for (const { category, regex } of PII_PATTERNS) {
       if (activeSet && !activeSet.has(category)) continue;
@@ -72,11 +97,7 @@ export function scanDocumentForPii(
           continue;
         }
 
-        const startRatio = match.index / totalLen;
-        const lenRatio = val.length / totalLen;
-
-        const subX = Math.max(0, blk.x + blk.width * startRatio - 0.003);
-        const subW = Math.min(1 - subX, Math.max(0.035, blk.width * lenRatio + 0.008));
+        const { x: subX, width: subW } = matchBox(blk, match.index, val.length);
 
         results.push({
           id: `pii-${blk.id}-${category}-${match.index}`,
@@ -130,46 +151,9 @@ export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   return bufferToHex(hashBuf);
 }
 
-export async function generateCryptographicSeal(
-  pdfBytes: Uint8Array,
-  signerName: string,
-  signerRole: string
-): Promise<CryptoSealInfo> {
-  const sha256Hash = await computeSha256Hex(pdfBytes);
-  const sealedAt = new Date().toISOString();
-
-  const keyPair = await window.crypto.subtle.generateKey(
-    {
-      name: 'ECDSA',
-      namedCurve: 'P-256',
-    },
-    true,
-    ['sign', 'verify']
-  );
-
-  const payload = new TextEncoder().encode(`${sha256Hash}|${signerName}|${signerRole}|${sealedAt}`);
-  const sigBuf = await window.crypto.subtle.sign(
-    {
-      name: 'ECDSA',
-      hash: { name: 'SHA-256' },
-    },
-    keyPair.privateKey,
-    payload
-  );
-
-  const spki = await window.crypto.subtle.exportKey('spki', keyPair.publicKey);
-  const pubKeyHash = await window.crypto.subtle.digest('SHA-256', spki);
-  const publicKeyFingerprint = bufferToHex(pubKeyHash).slice(0, 16).toUpperCase();
-
-  return {
-    sealedAt,
-    signerName,
-    signerRole,
-    sha256Hash,
-    publicKeyFingerprint,
-    signatureHex: bufferToHex(sigBuf),
-    verified: true,
-  };
+/** La huella que haya en el texto pegado (sola o como la guarda «Guardar en .txt»), o null. */
+export function parseSha256(text: string): string | null {
+  return /^\s*([0-9a-f]{64})(\s|$)/i.exec(text)?.[1].toLowerCase() ?? null;
 }
 
 export async function removeWhiteBackgroundFromSignature(imageDataUrl: string): Promise<string> {

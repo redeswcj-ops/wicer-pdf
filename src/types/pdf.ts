@@ -44,7 +44,7 @@ export type ToolId =
 
 export type ReadingFilter = 'normal' | 'dark' | 'sepia' | 'eink' | 'blueprint';
 
-export type UiTheme = 'daylight' | 'sand' | 'twilight';
+export type UiTheme = 'light' | 'dark' | 'auto';
 
 export interface RecentDocEntry {
   id: string;
@@ -52,6 +52,8 @@ export interface RecentDocEntry {
   pageCount: number;
   byteLength: number;
   lastOpenedAt: string;
+  /** Momento de apertura, para ordenar. Falta en las entradas antiguas. */
+  openedAt?: number;
   pdfBytes: Uint8Array;
 }
 
@@ -72,6 +74,8 @@ export interface NormalizedPoint {
   y: number; // 0..1 relative to page height (top-left origin)
 }
 
+export type QuarterTurn = 0 | 90 | 180 | 270;
+
 export interface NativeTextBlock {
   id: string;
   pageIndex: number;
@@ -89,6 +93,10 @@ export interface NativeTextBlock {
   italic: boolean;
   isModified: boolean;
   isDeleted: boolean;
+  /** Giro horario del texto respecto a la página visible; x/y/width/height describen la caja ya girada. */
+  rotation?: QuarterTurn;
+  /** Distancia de arriba de la caja a la línea donde se apoya el texto, sobre el alto de la caja. */
+  baseline?: number;
 }
 
 export interface CommentReply {
@@ -136,6 +144,8 @@ export interface PdfOverlayObject {
   width: number; // 0..1
   height: number; // 0..1
   points?: NormalizedPoint[]; // For freehand, line, arrow, perimeter, area
+  /** Giro horario del contenido; x/y/width/height describen la caja ya girada. */
+  rotation?: QuarterTurn;
   text?: string;
   color: string;
   fillColor?: string;
@@ -226,16 +236,6 @@ export interface PdfMetadataInfo {
   modificationDate: string;
 }
 
-export interface CryptoSealInfo {
-  sealedAt: string;
-  signerName: string;
-  signerRole: string;
-  sha256Hash: string;
-  publicKeyFingerprint: string;
-  signatureHex: string;
-  verified: boolean;
-}
-
 export interface BookmarkItem {
   id: string;
   title: string;
@@ -249,6 +249,8 @@ export interface ExtractedTable {
   title: string;
   headers: string[];
   rows: string[][];
+  /** Bloques de texto que forman la tabla, para no repetirlos al exportar. */
+  blockIds?: string[];
 }
 
 export interface HistorySnapshot {
@@ -259,6 +261,10 @@ export interface HistorySnapshot {
   watermark: WatermarkConfig;
   headerFooter: HeaderFooterConfig;
   bates: BatesConfig;
+  pdfBytes: Uint8Array;
+  pageCount: number;
+  bookmarks: BookmarkItem[];
+  extractedTables: ExtractedTable[];
 }
 
 export interface DocumentTab {
@@ -279,17 +285,13 @@ export interface DocumentTab {
   watermark: WatermarkConfig;
   headerFooter: HeaderFooterConfig;
   bates: BatesConfig;
-  cryptoSeal?: CryptoSealInfo;
   history: HistorySnapshot[];
   historyIndex: number;
   extractedTables: ExtractedTable[];
-}
-
-export interface AiConfig {
-  provider: 'local-heuristic' | 'ollama' | 'gemini' | 'openai';
-  endpoint: string;
-  apiKey: string;
-  model: string;
+  /** Primera página cuyo texto aún no se ha leído; falta cuando ya está todo. */
+  textPendingFrom?: number;
+  /** Se abrió con contraseña: su contenido descifrado nunca se guarda en el dispositivo. */
+  isProtected?: boolean;
 }
 
 export interface AiChatMessage {

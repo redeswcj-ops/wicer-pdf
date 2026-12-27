@@ -1,6 +1,6 @@
 # WICER PDF — Más allá de Foxit PDF Editor & Adobe Acrobat
 
-Suite documental profesional multiplataforma (**Web Online + App de Escritorio Windows PWA / `.exe` + Modo Local**) con procesamiento **100% Local Zero-Cloud** en el navegador (WebAssembly + WebCrypto + Canvas + Mutación Binaria PDF).
+Suite documental profesional multiplataforma (**web + aplicación instalable (PWA) + modo local**) con procesamiento **100% Local Zero-Cloud** en el navegador (WebAssembly + WebCrypto + Canvas + Mutación Binaria PDF).
 
 ## Ejecución Rápida
 
@@ -9,7 +9,19 @@ npm install
 npm run dev
 ```
 
-Abre la URL local mostrada en consola (por defecto `http://localhost:5173`). Al arrancar, la aplicación genera automáticamente un **Dossier Corporativo & Plano Técnico de 4 páginas** para probar todas las herramientas al instante, o puedes arrastrar cualquier PDF / imagen desde tu ordenador.
+Abre la URL local mostrada en consola (por defecto `http://localhost:5173`). Arrastra cualquier PDF o imagen desde tu ordenador, o parte de una plantilla de la portada.
+
+En Windows, `Iniciar_WICER_PDF_Local.bat` abre la última versión compilada con `npm run build`.
+
+## Comprobaciones
+
+```bash
+npm run lint    # revisión del código
+npm test        # pruebas automáticas
+npm run build   # versión final, en dist/
+```
+
+Cada `git push origin main` publica en Vercel (<https://pdf.wicer.app>).
 
 ---
 
@@ -34,11 +46,11 @@ Abre la URL local mostrada en consola (por defecto `http://localhost:5173`). Al 
   - **Diff Visual & Semántico**: Mapa de calor píxel a píxel + vista lado a lado + detección de cláusulas y cifras añadidas o eliminadas entre dos versiones PDF.
 
 ### 2. Innovaciones Más Allá de Foxit y Adobe
-- **Inteligencia Documental 100% Offline + Conector BYOM**: Resumen ejecutivo, auditoría automática de cláusulas de riesgo legal/SLA y chat con citas clicables `[Pág. X]` sin necesidad de API Key, más soporte directo para **Ollama Local**, **Google Gemini** y **OpenAI**.
+- **Asistente del documento, sin conexión**: Resumen, aviso de cláusulas de riesgo legal y preguntas con citas clicables `[Pág. X]`. Funciona en el dispositivo, sin claves ni servicios externos.
 - **Mapa Mental / Grafo de Conocimiento Interactivo**: Genera automáticamente la estructura visual del documento con importes, tablas y alertas conectadas a cada página y exportable a `.svg`.
 - **Extractor de Tablas en Vivo + Gráficos Integrados**: Reconstruye tablas del PDF en una hoja de cálculo editable dentro del editor y dibuja gráficos estadísticos interactivos antes de exportar a `.xlsx`.
 - **Ergonomía Cognitiva**: **Modo Lectura Líquida con Enfoque Biónico**, **Lector Rápido RSVP (hasta 750 PPM)**, lectura por voz TTS y filtros ópticos inteligentes (*Modo Noche, Papel Sepia, Tinta Electrónica E-Ink y Plano Blueprint*).
-- **Sello Criptográfico WebCrypto ECDSA P-256 + SHA-256**: Firma criptográfica local verificable con certificado descargable `.json`.
+- **Huella del archivo (SHA-256)**: Permite comprobar más tarde si un documento ha cambiado.
 - **Cifrado con Contraseña Estándar PDF & Cápsulas AES-256-GCM**:
   - Exportación como **PDF protegido con contraseña y permisos granulares** (impresión, copia, edición, comentarios) compatible con Adobe Reader, Foxit y navegadores.
       - Exportación como **Bóveda binaria `.pdf.aes256`** (reabrible arrastrándola a WICER PDF) o **Cápsula HTML auto-descifrable Zero-Server** con **NIST AES-256-GCM + PBKDF2 (250.000 iteraciones SHA-256)**.

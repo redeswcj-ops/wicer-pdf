@@ -1,66 +1,76 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   BookOpen,
-  Bot,
-  Camera,
+  Boxes,
   CheckSquare,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
   Cloud,
+  Command,
+  Contrast,
+  Copy,
   Crop,
   Download,
   Eraser,
-  Eye,
+  EyeOff,
+  FileCode2,
+  FileImage,
+  FileInput,
+  FileMinus2,
+  FileOutput,
   FilePlus2,
   FileSpreadsheet,
-  FileStack,
   FileText,
-  FolderOpen,
-  FormInput,
+  Gauge,
   GitCompare,
   Hand,
-  Hash,
   Highlighter,
-  Home,
+  House,
   Image as ImageIcon,
-  KeyRound,
-  Layers,
+  LayoutGrid,
+  LayoutTemplate,
   Link2,
   ListChecks,
-  Lock,
-  Maximize2,
+  LucideIcon,
   MessageSquare,
+  MessageSquareText,
   Minus,
   MonitorDown,
-  MousePointer,
+  MoreHorizontal,
+  MousePointer2,
+  Move,
   Network,
-  Palette,
+  PanelLeft,
+  PenLine,
   PenTool,
+  Pencil,
   Plus,
   Redo2,
   RotateCcw,
   RotateCw,
   Ruler,
+  ScanSearch,
   ScanText,
-  Scissors,
   Search,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
   Stamp,
+  StickyNote,
   Strikethrough,
-  Table2,
-  Trash2,
+  Table,
+  TextCursorInput,
   Type,
   Underline,
   Undo2,
   Users,
   Volume2,
-  Wand2,
+  VolumeX,
   Workflow,
   X,
-  Zap,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import {
   DocumentTab,
@@ -71,11 +81,11 @@ import {
   ToolId,
   UiTheme,
 } from '../types/pdf';
+import { Logo, MenuButton, ThemeSwitch } from './ui';
 
-interface RibbonToolbarProps {
+export interface EditorChromeProps {
   tabs: DocumentTab[];
-  activeTab: DocumentTab | null; // null when viewing Home Hub!
-  isHomeActive: boolean;
+  activeTab: DocumentTab;
   onSelectHome: () => void;
   onSelectDocTab: (id: string) => void;
   onCloseDocTab: (id: string) => void;
@@ -96,6 +106,7 @@ interface RibbonToolbarProps {
   onZoomChange: (nextZoom: number) => void;
   onFitWidth: () => void;
   onFitPage: () => void;
+  onJumpToPage: (pageIndex: number) => void;
   onViewModeChange: (vm: DocumentTab['viewMode']) => void;
   onFilterChange: (f: ReadingFilter) => void;
   onToggleBionic: () => void;
@@ -107,8 +118,8 @@ interface RibbonToolbarProps {
   onAutoScanPii: () => void;
   onApplyAllRedactions: () => void;
   onOpenRightPanel: (panel: RightPanelId) => void;
-  onToggleMobileLeftPanel: () => void;
-  onToggleMobileRightPanel: () => void;
+  isLeftPanelOpen: boolean;
+  onToggleLeftPanel: () => void;
   onOpenModal: (
     modal:
       | 'signature'
@@ -120,7 +131,7 @@ interface RibbonToolbarProps {
       | 'markdown-create'
       | 'watermark-bates'
   ) => void;
-  onExportPdf: (opts?: { flattenForms?: boolean; sanitizeMetadata?: boolean; burnPermanentRedactions?: boolean }) => void;
+  onExportPdf: (opts?: { flattenForms?: boolean; sanitizeMetadata?: boolean }) => void;
   onExportWord: () => void;
   onExportExcel: () => void;
   onExportImagesZip: () => void;
@@ -139,19 +150,16 @@ interface RibbonToolbarProps {
   onChangeTheme: (t: UiTheme) => void;
 }
 
-const RIBBON_TABS: Array<{ id: RibbonTabId; label: string; highlight?: boolean }> = [
-  { id: 'home', label: 'Vista y Lectura' },
-  { id: 'edit', label: 'Editar' },
-  { id: 'comment', label: 'Comentar' },
-  { id: 'organize', label: 'Organizar' },
-  { id: 'forms', label: 'Formularios' },
-  { id: 'protect', label: 'Proteger y Firmar' },
-  { id: 'convert', label: 'Convertir y OCR' },
-  { id: 'measure', label: 'Medir / AEC' },
-  { id: 'ai', label: 'IA & Más Allá', highlight: true },
+const COLORS = [
+  { hex: '#ef4444', name: 'Rojo' },
+  { hex: '#f59e0b', name: 'Ámbar' },
+  { hex: '#10b981', name: 'Verde' },
+  { hex: '#2563eb', name: 'Azul' },
+  { hex: '#7c3aed', name: 'Violeta' },
+  { hex: '#1e293b', name: 'Negro' },
 ];
 
-const STAMP_OPTIONS: StampPreset[] = [
+const STAMPS: StampPreset[] = [
   'APROBADO',
   'CONFIDENCIAL',
   'BORRADOR',
@@ -162,773 +170,786 @@ const STAMP_OPTIONS: StampPreset[] = [
   'COPIA CONTROLADA',
 ];
 
-export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
-  tabs,
-  activeTab,
-  isHomeActive,
-  onSelectHome,
-  onSelectDocTab,
-  onCloseDocTab,
-  onOpenFilePicker,
-  onMergeFilePicker,
-  onImagesToPdfPicker,
-  onCreateTemplate,
-  ribbonTab,
-  setRibbonTab,
-  activeTool,
-  setActiveTool,
-  activeColor,
-  setActiveColor,
-  activeStamp,
-  setActiveStamp,
-  onUndo,
-  onRedo,
-  onZoomChange,
-  onFitWidth,
-  onFitPage,
-  onViewModeChange,
-  onFilterChange,
-  onToggleBionic,
-  onRotateCurrentPage,
-  onInsertBlankPage,
-  onExtractCurrentPage,
-  onDeleteCurrentPage,
-  onAutoDetectForms,
-  onAutoScanPii,
-  onApplyAllRedactions,
-  onOpenRightPanel,
-  onToggleMobileLeftPanel,
-  onToggleMobileRightPanel,
-  onOpenModal,
-  onExportPdf,
-  onExportWord,
-  onExportExcel,
-  onExportImagesZip,
-  onExportMarkdown,
-  onExportHtml,
-  onToggleTts,
-  isSpeaking,
-  searchQuery,
-  setSearchQuery,
-  onPresetScale100,
-  onOpenPasswordEncrypt,
-  isCollabConnected,
-  canInstallPwa,
-  onInstallPwa,
-  uiTheme,
-  onChangeTheme,
-}) => {
-  const canUndo = activeTab ? activeTab.historyIndex > 0 : false;
-  const canRedo = activeTab ? activeTab.historyIndex < activeTab.history.length - 1 : false;
+const VIEW_MODES: Array<[DocumentTab['viewMode'], string]> = [
+  ['continuous', 'Páginas seguidas'],
+  ['single', 'Una página'],
+  ['two-page', 'Dos páginas'],
+  ['reflow', 'Solo texto'],
+];
 
-  const ToolBtn: React.FC<{
-    tool?: ToolId;
-    active?: boolean;
-    onClick?: () => void;
-    icon: React.ReactNode;
-    label: string;
-    badge?: string;
-    danger?: boolean;
-    accent?: boolean;
-  }> = ({ tool, active, onClick, icon, label, badge, danger, accent }) => {
-    const isSelected = active ?? (tool ? activeTool === tool : false);
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          if (tool) setActiveTool(tool);
-          onClick?.();
-        }}
-        className={`relative flex flex-col items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all shrink-0 ${
-          isSelected
-            ? 'bg-indigo-600 text-white shadow-xs'
-            : accent
-              ? 'bg-indigo-500/12 text-indigo-600 hover:bg-indigo-500/20 border border-indigo-500/25'
-              : danger
-                ? 'bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 border border-rose-500/25'
-                : 'text-app-sec hover:bg-app-hover hover:text-app-text'
-        }`}
-      >
-        {badge && (
-          <span className="absolute -top-1 -right-1 px-1 py-0.2 text-[9px] font-bold rounded bg-amber-500 text-slate-950">
-            {badge}
-          </span>
-        )}
-        {icon}
-        <span className="whitespace-nowrap">{label}</span>
-      </button>
-    );
+const FILTERS: Array<[ReadingFilter, string]> = [
+  ['normal', 'Original'],
+  ['sepia', 'Crema'],
+  ['eink', 'Tinta electrónica'],
+  ['dark', 'Noche'],
+  ['blueprint', 'Plano azul'],
+];
+
+const MODES: Array<{ id: RibbonTabId; label: string; Icon: LucideIcon }> = [
+  { id: 'home', label: 'Ver', Icon: BookOpen },
+  { id: 'edit', label: 'Editar', Icon: Pencil },
+  { id: 'comment', label: 'Comentar', Icon: MessageSquare },
+  { id: 'protect', label: 'Firmar', Icon: PenTool },
+  { id: 'organize', label: 'Páginas', Icon: LayoutGrid },
+];
+
+const MORE_MODES: Array<{ id: RibbonTabId; label: string; Icon: LucideIcon }> = [
+  { id: 'convert', label: 'Convertir', Icon: FileOutput },
+  { id: 'forms', label: 'Formularios', Icon: ListChecks },
+  { id: 'measure', label: 'Medir planos', Icon: Ruler },
+  { id: 'ai', label: 'Análisis y equipo', Icon: Sparkles },
+];
+
+const chooseMode = (p: EditorChromeProps, id: RibbonTabId) => {
+  p.setRibbonTab(id);
+  // Al cambiar de modo no se arrastra la herramienta anterior
+  p.setActiveTool(id === 'edit' ? 'edit-native-text' : 'select');
+};
+
+const Item: React.FC<{
+  Icon?: LucideIcon;
+  label: string;
+  hint?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}> = ({ Icon, label, hint, checked, disabled, danger, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    aria-pressed={checked}
+    className={`menu-item ${checked ? '!text-app-accent font-medium' : ''} ${danger ? '!text-app-danger' : ''}`}
+  >
+    {Icon && <Icon className={`w-4 h-4 shrink-0 ${checked || danger ? '' : 'text-app-sec'}`} strokeWidth={1.75} />}
+    <span className="flex-1 truncate">{label}</span>
+    {hint && <span className="text-xs text-app-muted">{hint}</span>}
+  </button>
+);
+
+const Rule = () => <div className="my-1.5 h-px bg-app-border" />;
+
+const MoreMenuItems: React.FC<EditorChromeProps> = (p) => (
+  <>
+    <div className="md:hidden">
+      <Item
+        Icon={BookOpen}
+        label="Opciones de lectura"
+        checked={p.ribbonTab === 'home'}
+        onClick={() => chooseMode(p, 'home')}
+      />
+    </div>
+    {MORE_MODES.map((m) => (
+      <Item key={m.id} Icon={m.Icon} label={m.label} checked={p.ribbonTab === m.id} onClick={() => chooseMode(p, m.id)} />
+    ))}
+    <Rule />
+    <div className="md:hidden">
+      <Item Icon={PanelLeft} label="Miniaturas e índice" onClick={p.onToggleLeftPanel} />
+    </div>
+    <Item Icon={Command} label="Todas las acciones" hint="Ctrl K" onClick={() => p.onOpenModal('command')} />
+    {p.canInstallPwa && <Item Icon={MonitorDown} label="Instalar la app" onClick={p.onInstallPwa} />}
+    <Rule />
+    <div data-keep-open className="flex items-center justify-between gap-3 px-2.5 py-1">
+      <span className="text-sm">Tema</span>
+      <ThemeSwitch value={p.uiTheme} onChange={p.onChangeTheme} />
+    </div>
+  </>
+);
+
+/** Barra superior del editor: archivo · modos · exportar. */
+export const RibbonToolbar: React.FC<EditorChromeProps> = (p) => {
+  const { tabs, activeTab, ribbonTab, searchQuery, setSearchQuery } = p;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const canUndo = activeTab.historyIndex > 0;
+  const canRedo = activeTab.historyIndex < activeTab.history.length - 1;
+  const extra = MORE_MODES.find((m) => m.id === ribbonTab);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen(true);
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearchQuery('');
   };
 
-  const Divider = () => <div className="h-9 w-px bg-app-border mx-1 shrink-0" />;
-
   return (
-    <header className="bg-app-panel border-b border-app-border select-none z-30 shadow-2xs">
-      {/* Top Bar: Brand + Inicio Tab + Open Document Tabs + Quick Global Controls (Mobile-Safe!) */}
-      <div className="flex items-center justify-between px-2 sm:px-3 pt-1.5 pb-1 bg-app-topbar border-b border-app-border gap-1.5 sm:gap-2">
-        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+    <header className="bar relative z-30 shrink-0 border-b border-app-border select-none">
+      <div className="h-14 px-2 sm:px-3 flex items-center gap-1 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3">
+        {/* Archivo */}
+        <div className="flex items-center gap-0.5 min-w-0 max-md:flex-1">
+          <button type="button" onClick={p.onSelectHome} aria-label="Ir al inicio" title="Inicio" className="btn-icon">
+            <Logo className="w-7 h-7" />
+          </button>
           <button
             type="button"
-            onClick={onSelectHome}
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 to-teal-600 text-white font-bold text-xs tracking-wide shrink-0 shadow-xs hover:opacity-95 transition-opacity"
-            title="Ir a la Página de Inicio de WICER PDF"
+            onClick={p.onToggleLeftPanel}
+            aria-label="Panel lateral"
+            aria-pressed={p.isLeftPanelOpen}
+            title="Miniaturas, índice y comentarios"
+            className="btn-icon max-md:hidden"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">WICER PDF</span>
-            <span className="sm:hidden">WICER</span>
+            <PanelLeft className="w-[18px] h-[18px]" strokeWidth={1.75} />
           </button>
-
-          {/* Persistent Inicio Tab */}
-          <button
-            type="button"
-            onClick={onSelectHome}
-            className={`flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-t-lg text-xs border-t border-x transition-colors shrink-0 ${
-              isHomeActive
-                ? 'bg-app-panel text-indigo-600 border-app-border font-bold'
-                : 'bg-transparent text-app-sec border-transparent hover:bg-app-hover hover:text-app-text font-medium'
-            }`}
-            title="Página de Inicio"
-          >
-            <Home className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline sm:inline">Inicio</span>
-          </button>
-
-          {/* Open Document Multi-Tabs (ALL closeable, even the last one!) */}
-          <div className="flex items-center gap-1 shrink-0 py-0.5">
-            {tabs.map((t) => {
-              const isAct = !isHomeActive && activeTab?.id === t.id;
-              return (
-                <div
-                  key={t.id}
-                  onClick={() => onSelectDocTab(t.id)}
-                  className={`group flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-t-lg text-xs cursor-pointer border-t border-x transition-colors max-w-[125px] sm:max-w-[215px] ${
-                    isAct
-                      ? 'bg-app-panel text-app-text border-app-border font-semibold shadow-2xs'
-                      : 'bg-app-card/60 text-app-sec border-transparent hover:bg-app-hover hover:text-app-text'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span className="truncate">{t.name}</span>
+          <div className="min-w-0 flex-1 [&>div]:shrink [&>div]:min-w-0">
+            <MenuButton
+              label={`Archivo: ${activeTab.name}`}
+              width="sm:w-80"
+              triggerClassName="flex items-center gap-1 h-9 max-md:h-11 max-w-full px-2 rounded-lg hover:bg-app-hover aria-expanded:bg-app-hover transition-colors"
+              trigger={
+                <>
+                  <span className="text-sm font-medium truncate">{activeTab.name}</span>
+                  {tabs.length > 1 && <span className="text-xs text-app-muted shrink-0">+{tabs.length - 1}</span>}
+                  <ChevronDown className="w-4 h-4 text-app-muted shrink-0" />
+                </>
+              }
+            >
+              <div className="menu-label">Documentos abiertos</div>
+              {tabs.map((t) => (
+                <div key={t.id} className="flex items-center">
+                  <div className="flex-1 min-w-0">
+                    <Item
+                      Icon={FileText}
+                      label={t.name}
+                      checked={t.id === activeTab.id}
+                      onClick={() => p.onSelectDocTab(t.id)}
+                    />
+                  </div>
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseDocTab(t.id);
-                    }}
-                    className="p-0.5 rounded opacity-70 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-600 transition-colors shrink-0"
-                    title="Cerrar documento"
+                    onClick={() => p.onCloseDocTab(t.id)}
+                    aria-label={`Cerrar ${t.name}`}
+                    title="Cerrar"
+                    className="btn-icon"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={onOpenFilePicker}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
-              title="Abrir PDF local"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
-              <span className="hidden sm:inline">Abrir</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onCreateTemplate('blank')}
-              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs text-app-sec hover:bg-app-hover hover:text-app-text shrink-0 font-medium"
-              title="Crear PDF en blanco"
-            >
-              <FilePlus2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Nuevo</span>
-            </button>
+              ))}
+              <Rule />
+              <Item Icon={FileInput} label="Abrir otro PDF" onClick={p.onOpenFilePicker} />
+              <Item Icon={House} label="Ir al inicio" onClick={p.onSelectHome} />
+              <div className="menu-label">Nuevo documento</div>
+              <Item Icon={FilePlus2} label="En blanco" onClick={() => p.onCreateTemplate('blank')} />
+              <Item Icon={LayoutTemplate} label="Factura" onClick={() => p.onCreateTemplate('invoice')} />
+              <Item Icon={LayoutTemplate} label="Contrato de confidencialidad" onClick={() => p.onCreateTemplate('nda')} />
+              <Item Icon={LayoutTemplate} label="Hoja técnica" onClick={() => p.onCreateTemplate('grid')} />
+            </MenuButton>
           </div>
         </div>
 
-        {/* Right Global Controls: Compact on Mobile, Full on Desktop */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Mobile Quick Drawer Buttons (Pages & AI) when viewing a PDF */}
-          {activeTab && !isHomeActive && (
-            <div className="flex lg:hidden items-center gap-1">
-              <button
-                type="button"
-                onClick={onToggleMobileLeftPanel}
-                className="p-1.5 rounded-md bg-app-panel border border-app-border text-app-sec hover:text-app-text"
-                title="Abrir/Cerrar Páginas y Marcadores"
-              >
-                <FileStack className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleMobileRightPanel}
-                className="p-1.5 rounded-md bg-app-panel border border-app-border text-indigo-600"
-                title="Abrir/Cerrar Panel IA, Tablas y P2P"
-              >
-                <Bot className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+        {/* Modos */}
+        <nav aria-label="Modos" className="hidden md:flex items-center p-0.5 rounded-lg bg-app-hover">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              aria-pressed={ribbonTab === m.id}
+              onClick={() => chooseMode(p, m.id)}
+              className={`h-8 px-2.5 lg:px-3.5 rounded-md text-sm transition-colors duration-150 ${
+                ribbonTab === m.id ? 'bg-app-panel text-app-text font-medium shadow-sm' : 'text-app-sec hover:text-app-text'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+          <MenuButton
+            label="Más herramientas"
+            align="right"
+            triggerClassName={`h-8 px-2.5 lg:px-3.5 rounded-md text-sm inline-flex items-center gap-1 transition-colors duration-150 ${
+              extra ? 'bg-app-panel text-app-text font-medium shadow-sm' : 'text-app-sec hover:text-app-text'
+            }`}
+            trigger={
+              <>
+                {extra ? extra.label : 'Más'}
+                <ChevronDown className="w-3.5 h-3.5" />
+              </>
+            }
+          >
+            <MoreMenuItems {...p} />
+          </MenuButton>
+        </nav>
 
-          {/* Theme Switcher: Icon cycle on mobile, Select dropdown on md+ */}
+        {/* Acciones */}
+        <div className="flex items-center justify-end gap-0.5">
           <button
             type="button"
-            onClick={() =>
-              onChangeTheme(uiTheme === 'daylight' ? 'sand' : uiTheme === 'sand' ? 'twilight' : 'daylight')
-            }
-            className="md:hidden p-1.5 rounded-md bg-app-panel border border-app-border text-indigo-600"
-            title="Cambiar tema de color"
+            onClick={p.onUndo}
+            disabled={!canUndo}
+            aria-label="Deshacer"
+            title="Deshacer (Ctrl+Z)"
+            className="btn-icon"
           >
-            <Palette className="w-3.5 h-3.5" />
+            <Undo2 className="w-[18px] h-[18px]" strokeWidth={1.75} />
           </button>
-
-          <div className="hidden md:flex items-center gap-1 bg-app-panel border border-app-border rounded-md px-1.5 py-0.5">
-            <Palette className="w-3.5 h-3.5 text-indigo-600" />
-            <select
-              value={uiTheme}
-              onChange={(e) => onChangeTheme(e.target.value as UiTheme)}
-              className="bg-transparent text-[11px] font-medium text-app-text focus:outline-none cursor-pointer"
-              title="Cambiar ambiente de color"
-            >
-              <option value="daylight" className="bg-white text-slate-900">Claro Zafiro</option>
-              <option value="sand" className="bg-stone-100 text-stone-900">Crema Cálido</option>
-              <option value="twilight" className="bg-slate-800 text-slate-100">Oscuro Suave</option>
-            </select>
-          </div>
-
-          {activeTab && !isHomeActive && (
-            <>
-              <button
-                type="button"
-                disabled={!canUndo}
-                onClick={onUndo}
-                className="hidden sm:inline-flex p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
-                title="Deshacer (Ctrl+Z)"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={!canRedo}
-                onClick={onRedo}
-                className="hidden sm:inline-flex p-1.5 rounded-md text-app-sec hover:bg-app-hover hover:text-app-text disabled:opacity-30"
-                title="Rehacer (Ctrl+Y)"
-              >
-                <Redo2 className="w-4 h-4" />
-              </button>
-
-              {/* Always-visible Global Zoom Controls (Desktop) */}
-              <div className="hidden md:flex items-center bg-app-panel border border-app-border rounded-md px-1 py-0.5 gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => onZoomChange(Math.max(0.25, Math.round((activeTab.zoom - 0.15) * 100) / 100))}
-                  className="p-1 rounded hover:bg-app-hover text-app-sec hover:text-app-text"
-                  title="Alejar Zoom (Ctrl + -)"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onZoomChange(1)}
-                  className="px-1.5 text-[11px] font-mono font-semibold text-app-text hover:text-indigo-600 min-w-[44px] text-center"
-                  title="Restablecer Zoom al 100% (Ctrl + 0)"
-                >
-                  {Math.round(activeTab.zoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onZoomChange(Math.min(4, Math.round((activeTab.zoom + 0.15) * 100) / 100))}
-                  className="p-1 rounded hover:bg-app-hover text-app-sec hover:text-app-text"
-                  title="Acercar Zoom (Ctrl + +)"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="relative hidden lg:flex items-center">
-                <Search className="w-3.5 h-3.5 text-app-muted absolute left-2.5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar en PDF..."
-                  className="pl-8 pr-2.5 py-1 text-xs bg-app-panel border border-app-border rounded-md text-app-text placeholder:text-app-muted focus:outline-none focus:border-indigo-500 w-36"
-                />
-              </div>
-            </>
-          )}
-
-          {canInstallPwa && (
+          <button
+            type="button"
+            onClick={p.onRedo}
+            disabled={!canRedo}
+            aria-label="Rehacer"
+            title="Rehacer (Ctrl+Y)"
+            className="btn-icon"
+          >
+            <Redo2 className="w-[18px] h-[18px]" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+            aria-label="Buscar en el documento"
+            aria-expanded={searchOpen}
+            title="Buscar (Ctrl+F)"
+            className="btn-icon"
+          >
+            <Search className="w-[18px] h-[18px]" strokeWidth={1.75} />
+          </button>
+          {p.isCollabConnected && (
             <button
               type="button"
-              onClick={onInstallPwa}
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium shadow-2xs"
-              title="Instalar WICER PDF en el Escritorio de Windows (App Offline PWA)"
+              onClick={() => p.onOpenRightPanel('collab')}
+              aria-label="Sala compartida activa"
+              title="Sala compartida activa"
+              className="btn-icon !text-app-accent max-sm:hidden"
             >
-              <MonitorDown className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Instalar App</span>
+              <Users className="w-[18px] h-[18px]" strokeWidth={1.75} />
             </button>
           )}
-
-          {activeTab && !isHomeActive && (
-            <>
-              <button
-                type="button"
-                onClick={() => onOpenRightPanel('collab')}
-                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors ${
-                  isCollabConnected
-                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-700 font-semibold'
-                    : 'bg-app-panel hover:bg-app-hover text-app-text border-app-border'
-                }`}
-                title="Colaboración P2P en Tiempo Real (WebRTC + Local)"
-              >
-                <Users className="w-3.5 h-3.5 text-teal-600" />
-                <span className="hidden md:inline">{isCollabConnected ? 'Sala Activa' : 'Sala P2P'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModal('command')}
-                className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs bg-app-panel hover:bg-app-hover text-app-text border border-app-border"
-                title="Paleta de Comandos Rápida (Ctrl+K)"
-              >
-                <Zap className="w-3.5 h-3.5 text-amber-500" />
-                <kbd className="text-[10px] px-1 bg-app-card rounded text-app-muted font-mono">Ctrl+K</kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onExportPdf({ burnPermanentRedactions: true })}
-                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs"
-                title="Exportar PDF"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Exportar PDF</span>
-              </button>
-            </>
-          )}
+          <div className="ml-1">
+            <MenuButton
+              label="Exportar"
+              align="right"
+              triggerClassName="btn btn-primary !h-9 max-md:!h-11 max-md:!w-11 max-md:!px-0"
+              trigger={
+                <>
+                  <Download className="w-4 h-4 lg:hidden" />
+                  <span className="max-lg:hidden">Exportar</span>
+                  <ChevronDown className="w-4 h-4 max-lg:hidden" />
+                </>
+              }
+            >
+              <Item Icon={Download} label="Guardar PDF" hint="Ctrl S" onClick={() => p.onExportPdf()} />
+              <Item
+                Icon={CheckSquare}
+                label="PDF con formularios fijos"
+                onClick={() => p.onExportPdf({ flattenForms: true })}
+              />
+              <Item
+                Icon={ShieldCheck}
+                label="PDF sin datos ocultos"
+                onClick={() => p.onExportPdf({ sanitizeMetadata: true })}
+              />
+              <Item Icon={ShieldCheck} label="PDF con contraseña…" onClick={p.onOpenPasswordEncrypt} />
+              <div className="menu-label">Otros formatos</div>
+              <Item Icon={FileText} label="Word" hint=".docx" onClick={p.onExportWord} />
+              <Item Icon={FileSpreadsheet} label="Excel" hint=".xlsx" onClick={p.onExportExcel} />
+              <Item Icon={FileImage} label="Imágenes" hint=".zip" onClick={p.onExportImagesZip} />
+              <Item Icon={FileCode2} label="Markdown" hint=".md" onClick={p.onExportMarkdown} />
+              <Item Icon={FileCode2} label="Página web" hint=".html" onClick={p.onExportHtml} />
+            </MenuButton>
+          </div>
         </div>
       </div>
 
-      {/* Document-Specific Foxit Ribbon (Shown ONLY when a PDF document tab is active!) */}
-      {activeTab && !isHomeActive && (
-        <>
-          <div className="flex items-center justify-between px-3 bg-app-panel border-b border-app-border overflow-x-auto no-scrollbar">
-            <div className="flex items-center gap-0.5">
-              {RIBBON_TABS.map((rt) => {
-                const isActive = ribbonTab === rt.id;
-                return (
-                  <button
-                    key={rt.id}
-                    type="button"
-                    onClick={() => setRibbonTab(rt.id)}
-                    className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-                      isActive
-                        ? rt.highlight
-                          ? 'border-violet-600 text-violet-600 bg-violet-500/10'
-                          : 'border-indigo-600 text-indigo-600 bg-indigo-500/8'
-                        : rt.highlight
-                          ? 'border-transparent text-violet-600/80 hover:text-violet-600 hover:bg-violet-500/5'
-                          : 'border-transparent text-app-sec hover:text-app-text hover:bg-app-hover'
-                    }`}
-                  >
-                    {rt.highlight && <Sparkles className="w-3.5 h-3.5 text-violet-500" />}
-                    <span>{rt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Universal Color Swatch Selector */}
-            <div className="hidden lg:flex items-center gap-1.5 pl-3">
-              <span className="text-[11px] text-app-muted">Color:</span>
-              {['#ef4444', '#f59e0b', '#10b981', '#2563eb', '#7c3aed', '#1e293b'].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setActiveColor(c)}
-                  className={`w-4 h-4 rounded-full border ${
-                    activeColor === c ? 'ring-2 ring-indigo-500 scale-110 border-white' : 'border-app-borderstrong'
-                  }`}
-                  style={{ backgroundColor: c }}
-                  title={`Color ${c}`}
-                />
-              ))}
-              <input
-                type="color"
-                value={activeColor}
-                onChange={(e) => setActiveColor(e.target.value)}
-                className="w-5 h-5 bg-transparent cursor-pointer border-0 p-0"
-                title="Color personalizado"
-              />
-            </div>
-          </div>
-
-          {/* Contextual Ribbon Tool Strip */}
-          <div className="flex items-center gap-1 px-3 py-1.5 bg-app-panel overflow-x-auto no-scrollbar min-h-[58px]">
-            {ribbonTab === 'home' && (
-              <>
-                <ToolBtn tool="hand" icon={<Hand className="w-4 h-4" />} label="Mano" />
-                <ToolBtn tool="select" icon={<MousePointer className="w-4 h-4" />} label="Seleccionar" />
-                <ToolBtn
-                  tool="edit-native-text"
-                  accent
-                  icon={<Type className="w-4 h-4" />}
-                  label="Editar PDF Nativo"
-                  badge="PRO"
-                />
-                <ToolBtn tool="snapshot" icon={<Camera className="w-4 h-4" />} label="Instantánea" />
-                <Divider />
-
-                <ToolBtn
-                  onClick={() => onZoomChange(Math.max(0.25, Math.round((activeTab.zoom - 0.15) * 100) / 100))}
-                  icon={<ZoomOut className="w-4 h-4" />}
-                  label="Alejar"
-                />
-                <span className="px-2 py-1 text-xs font-mono font-semibold bg-app-card border border-app-border rounded text-app-text">
-                  {Math.round(activeTab.zoom * 100)}%
-                </span>
-                <ToolBtn
-                  onClick={() => onZoomChange(Math.min(4, Math.round((activeTab.zoom + 0.15) * 100) / 100))}
-                  icon={<ZoomIn className="w-4 h-4" />}
-                  label="Acercar"
-                />
-                <ToolBtn onClick={onFitWidth} icon={<Maximize2 className="w-4 h-4" />} label="Ajustar Ancho" />
-                <ToolBtn onClick={onFitPage} icon={<Maximize2 className="w-4 h-4 rotate-90" />} label="Ajustar Pág." />
-                <Divider />
-
-                <div className="flex flex-col gap-1 px-1.5">
-                  <span className="text-[10px] text-app-muted uppercase tracking-wider">Disposición</span>
-                  <select
-                    value={activeTab.viewMode}
-                    onChange={(e) => onViewModeChange(e.target.value as DocumentTab['viewMode'])}
-                    className="text-xs bg-app-card border border-app-border rounded px-2 py-1 text-app-text"
-                  >
-                    <option value="continuous">Continuo Vertical</option>
-                    <option value="single">Página Única</option>
-                    <option value="two-page">Doble Página (Libro)</option>
-                    <option value="reflow">Modo Lectura Líquida Reflow</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col gap-1 px-1.5">
-                  <span className="text-[10px] text-app-muted uppercase tracking-wider">Filtro del Papel</span>
-                  <select
-                    value={activeTab.readingFilter}
-                    onChange={(e) => onFilterChange(e.target.value as ReadingFilter)}
-                    className="text-xs bg-app-card border border-app-border rounded px-2 py-1 text-app-text"
-                  >
-                    <option value="normal">Papel Original</option>
-                    <option value="sepia">Lectura Cálida Sepia</option>
-                    <option value="eink">Tinta Electrónica E-Ink</option>
-                    <option value="dark">Papel Invertido Noche</option>
-                    <option value="blueprint">Ingeniería Blueprint</option>
-                  </select>
-                </div>
-
-                <Divider />
-                <ToolBtn
-                  active={activeTab.bionicReading && activeTab.viewMode === 'reflow'}
-                  onClick={() => {
-                    if (activeTab.viewMode !== 'reflow') onViewModeChange('reflow');
-                    onToggleBionic();
-                  }}
-                  icon={<BookOpen className="w-4 h-4" />}
-                  label="Lectura Biónica"
-                />
-                <ToolBtn
-                  onClick={() => onOpenModal('rsvp')}
-                  accent
-                  icon={<Zap className="w-4 h-4" />}
-                  label="Lector 500 PPM"
-                />
-                <ToolBtn
-                  active={isSpeaking}
-                  onClick={onToggleTts}
-                  icon={<Volume2 className="w-4 h-4" />}
-                  label={isSpeaking ? 'Detener Voz' : 'Leer en Voz Alta'}
-                />
-              </>
-            )}
-
-            {ribbonTab === 'edit' && (
-              <>
-                <ToolBtn
-                  tool="edit-native-text"
-                  icon={<Type className="w-4 h-4" />}
-                  label="Editar Texto Nativo"
-                  badge="DIRECTO"
-                />
-                <ToolBtn
-                  tool="patch-text"
-                  accent
-                  icon={<Wand2 className="w-4 h-4 text-emerald-600" />}
-                  label="Corregir Zona (Sin OCR)"
-                  badge="RÁPIDO"
-                />
-                <ToolBtn tool="add-text" icon={<FileText className="w-4 h-4" />} label="Añadir Texto" />
-                <ToolBtn tool="add-image" icon={<ImageIcon className="w-4 h-4" />} label="Insertar Imagen" />
-                <ToolBtn tool="link" icon={<Link2 className="w-4 h-4" />} label="Añadir Enlace" />
-                <Divider />
-                <ToolBtn tool="rect" icon={<Square className="w-4 h-4" />} label="Rectángulo" />
-                <ToolBtn
-                  tool="ellipse"
-                  icon={<div className="w-4 h-4 rounded-full border-2 border-current" />}
-                  label="Elipse"
-                />
-                <ToolBtn tool="line" icon={<Minus className="w-4 h-4" />} label="Línea" />
-                <ToolBtn tool="arrow" icon={<PenTool className="w-4 h-4" />} label="Flecha" />
-                <Divider />
-                <ToolBtn onClick={() => onCreateTemplate('invoice')} icon={<FilePlus2 className="w-4 h-4" />} label="Plantilla Factura" />
-                <ToolBtn onClick={() => onCreateTemplate('nda')} icon={<FilePlus2 className="w-4 h-4" />} label="Plantilla NDA" />
-                <ToolBtn onClick={() => onCreateTemplate('grid')} icon={<FilePlus2 className="w-4 h-4" />} label="Hoja Ingeniería" />
-              </>
-            )}
-
-            {ribbonTab === 'comment' && (
-              <>
-                <ToolBtn tool="highlight" icon={<Highlighter className="w-4 h-4" />} label="Resaltar" />
-                <ToolBtn tool="underline" icon={<Underline className="w-4 h-4" />} label="Subrayar" />
-                <ToolBtn tool="strikeout" icon={<Strikethrough className="w-4 h-4" />} label="Tachar" />
-                <Divider />
-                <ToolBtn tool="sticky-note" icon={<MessageSquare className="w-4 h-4" />} label="Nota Adhesiva" />
-                <ToolBtn tool="callout" icon={<Type className="w-4 h-4" />} label="Llamada" />
-                <ToolBtn tool="freehand" icon={<PenTool className="w-4 h-4" />} label="Lápiz Libre" />
-                <ToolBtn tool="cloud" icon={<Cloud className="w-4 h-4" />} label="Nube Revisión" />
-                <ToolBtn tool="eraser" icon={<Eraser className="w-4 h-4" />} label="Borrador" />
-                <Divider />
-                <ToolBtn tool="stamp" icon={<Stamp className="w-4 h-4" />} label="Estampar Sello" />
-                <div className="flex flex-col gap-1 px-1.5">
-                  <span className="text-[10px] text-app-muted uppercase">Sello Dinámico</span>
-                  <select
-                    value={activeStamp}
-                    onChange={(e) => {
-                      setActiveStamp(e.target.value as StampPreset);
-                      setActiveTool('stamp');
-                    }}
-                    className="text-xs bg-app-card border border-app-border rounded px-2 py-1 text-app-text"
-                  >
-                    {STAMP_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </>
-            )}
-
-            {ribbonTab === 'organize' && (
-              <>
-                <ToolBtn
-                  onClick={() => onOpenModal('organizer')}
-                  accent
-                  icon={<Layers className="w-4 h-4" />}
-                  label="Organizador Visual & Split"
-                />
-                <Divider />
-                <ToolBtn onClick={() => onRotateCurrentPage(-90)} icon={<RotateCcw className="w-4 h-4" />} label="Rotar Izq." />
-                <ToolBtn onClick={() => onRotateCurrentPage(90)} icon={<RotateCw className="w-4 h-4" />} label="Rotar Der." />
-                <ToolBtn onClick={onInsertBlankPage} icon={<Plus className="w-4 h-4" />} label="Insertar Página" />
-                <ToolBtn onClick={onMergeFilePicker} icon={<FolderOpen className="w-4 h-4" />} label="Fusionar PDF" />
-                <ToolBtn onClick={onExtractCurrentPage} icon={<Scissors className="w-4 h-4" />} label="Extraer Página" />
-                <ToolBtn tool="crop" icon={<Crop className="w-4 h-4" />} label="Recortar Área" />
-                <ToolBtn
-                  onClick={onDeleteCurrentPage}
-                  danger
-                  icon={<Trash2 className="w-4 h-4" />}
-                  label="Eliminar Página"
-                />
-                <Divider />
-                <ToolBtn
-                  onClick={() => onOpenModal('watermark-bates')}
-                  accent
-                  icon={<Hash className="w-4 h-4" />}
-                  label="Marca de Agua, Pie y Bates"
-                />
-              </>
-            )}
-
-            {ribbonTab === 'forms' && (
-              <>
-                <ToolBtn tool="form-text" icon={<FormInput className="w-4 h-4" />} label="Campo de Texto" />
-                <ToolBtn tool="form-checkbox" icon={<CheckSquare className="w-4 h-4" />} label="Casilla Verif." />
-                <ToolBtn tool="form-dropdown" icon={<ListChecks className="w-4 h-4" />} label="Desplegable" />
-                <Divider />
-                <ToolBtn
-                  onClick={onAutoDetectForms}
-                  accent
-                  icon={<Wand2 className="w-4 h-4" />}
-                  label="Auto-Detectar Campos"
-                  badge="IA"
-                />
-                <Divider />
-                <ToolBtn
-                  onClick={() => onExportPdf({ flattenForms: false })}
-                  icon={<Download className="w-4 h-4" />}
-                  label="Guardar AcroForm Rellenable"
-                />
-                <ToolBtn
-                  onClick={() => onExportPdf({ flattenForms: true })}
-                  icon={<Lock className="w-4 h-4" />}
-                  label="Aplanar Campos (Flatten)"
-                />
-              </>
-            )}
-
-            {ribbonTab === 'protect' && (
-              <>
-                <ToolBtn
-                  onClick={onOpenPasswordEncrypt}
-                  accent
-                  icon={<KeyRound className="w-4 h-4 text-emerald-600" />}
-                  label="Cifrar AES-256 / Clave PDF"
-                  badge="AES"
-                />
-                <ToolBtn
-                  onClick={() => onOpenModal('signature')}
-                  accent
-                  icon={<PenTool className="w-4 h-4" />}
-                  label="Firmar Documento (eSign)"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('security')}
-                  accent
-                  icon={<ShieldCheck className="w-4 h-4" />}
-                  label="Sello Criptográfico SHA-256"
-                />
-                <Divider />
-                <ToolBtn
-                  onClick={onAutoScanPii}
-                  danger
-                  icon={<ShieldAlert className="w-4 h-4" />}
-                  label="Auto-Detectar PII (RGPD)"
-                  badge="SMART"
-                />
-                <ToolBtn tool="redact-area" danger icon={<Eye className="w-4 h-4" />} label="Marcar Censura Manual" />
-                <ToolBtn
-                  onClick={onApplyAllRedactions}
-                  danger
-                  icon={<Lock className="w-4 h-4" />}
-                  label="Aplicar Censura Irreversible"
-                />
-                <Divider />
-                <ToolBtn
-                  onClick={() => onExportPdf({ sanitizeMetadata: true, burnPermanentRedactions: true })}
-                  icon={<ShieldCheck className="w-4 h-4" />}
-                  label="Exportar PDF Sanitizado"
-                />
-              </>
-            )}
-
-            {ribbonTab === 'convert' && (
-              <>
-                <ToolBtn
-                  onClick={() => onOpenModal('ocr')}
-                  accent
-                  icon={<ScanText className="w-4 h-4" />}
-                  label="OCR Local (Escaneos)"
-                  badge="WASM"
-                />
-                <Divider />
-                <ToolBtn onClick={onExportWord} icon={<FileText className="w-4 h-4 text-blue-600" />} label="A Word (.docx)" />
-                <ToolBtn
-                  onClick={onExportExcel}
-                  icon={<FileSpreadsheet className="w-4 h-4 text-emerald-600" />}
-                  label="A Excel (.xlsx)"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('tables')}
-                  accent
-                  icon={<Table2 className="w-4 h-4" />}
-                  label="Extractor de Tablas + Gráficos"
-                />
-                <ToolBtn onClick={onExportImagesZip} icon={<ImageIcon className="w-4 h-4" />} label="A Imágenes (.zip)" />
-                <ToolBtn onClick={onExportMarkdown} icon={<FileText className="w-4 h-4" />} label="A Markdown (.md)" />
-                <ToolBtn onClick={onExportHtml} icon={<FileText className="w-4 h-4" />} label="A Web (.html)" />
-                <Divider />
-                <ToolBtn onClick={onImagesToPdfPicker} icon={<FilePlus2 className="w-4 h-4" />} label="Imágenes -> PDF" />
-                <ToolBtn
-                  onClick={() => onOpenModal('markdown-create')}
-                  icon={<FilePlus2 className="w-4 h-4" />}
-                  label="Markdown -> PDF"
-                />
-              </>
-            )}
-
-            {ribbonTab === 'measure' && (
-              <>
-                <ToolBtn
-                  tool="measure-calibrate"
-                  accent
-                  icon={<Ruler className="w-4 h-4" />}
-                  label="Calibrar con 2 Puntos"
-                />
-                <ToolBtn onClick={onPresetScale100} icon={<Wand2 className="w-4 h-4" />} label="Escala Plano 1:100" />
-                <span className="px-2 py-1 text-[11px] font-mono bg-app-card border border-app-border rounded text-teal-600 font-semibold">
-                  {activeTab.scaleCalibration.scaleLabel} ({activeTab.scaleCalibration.unit})
-                </span>
-                <Divider />
-                <ToolBtn tool="measure-distance" icon={<Ruler className="w-4 h-4" />} label="Medir Distancia" />
-                <ToolBtn tool="measure-perimeter" icon={<PenTool className="w-4 h-4" />} label="Medir Perímetro" />
-                <ToolBtn tool="measure-area" icon={<Square className="w-4 h-4" />} label="Medir Área (m²)" />
-                <Divider />
-                <ToolBtn
-                  onClick={() => onOpenModal('compare')}
-                  accent
-                  icon={<GitCompare className="w-4 h-4" />}
-                  label="Comparar Versiones PDF (Diff)"
-                  badge="PRO"
-                />
-              </>
-            )}
-
-            {ribbonTab === 'ai' && (
-              <>
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('ai')}
-                  accent
-                  icon={<Bot className="w-4 h-4" />}
-                  label="Análisis Local Offline"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('mindmap')}
-                  accent
-                  icon={<Network className="w-4 h-4" />}
-                  label="Mapa Mental del PDF"
-                  badge="NUEVO"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('tables')}
-                  accent
-                  icon={<Table2 className="w-4 h-4" />}
-                  label="Tablas en Vivo + Gráficos"
-                  badge="NUEVO"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('pipelines')}
-                  accent
-                  icon={<Workflow className="w-4 h-4" />}
-                  label="Macro-Pipelines 1 Clic"
-                />
-                <ToolBtn
-                  onClick={() => onOpenRightPanel('collab')}
-                  accent
-                  icon={<Users className="w-4 h-4 text-teal-600" />}
-                  label="Colaboración P2P WebRTC"
-                  badge="LIVE"
-                />
-                <Divider />
-                <ToolBtn
-                  onClick={() => onOpenModal('rsvp')}
-                  icon={<Zap className="w-4 h-4 text-amber-500" />}
-                  label="Lectura Rápida RSVP"
-                />
-              </>
-            )}
-          </div>
-        </>
+      {searchOpen && (
+        <div className="floating anim-rise absolute top-full right-2 sm:right-3 mt-2 w-[min(22rem,calc(100vw-1rem))] flex items-center gap-1 rounded-xl p-1.5">
+          <input
+            ref={searchRef}
+            autoFocus
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                closeSearch();
+              }
+            }}
+            aria-label="Buscar en el documento"
+            placeholder="Buscar en el documento"
+            className="field flex-1"
+          />
+          <button type="button" onClick={closeSearch} aria-label="Cerrar búsqueda" className="btn-icon">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
     </header>
+  );
+};
+
+const stripBtn = (active?: boolean, danger?: boolean) =>
+  `shrink-0 flex flex-col items-center justify-center gap-0.5 h-12 min-w-[52px] px-2 rounded-lg text-xs whitespace-nowrap transition-colors duration-150 disabled:opacity-35 ${
+    active
+      ? 'bg-app-accentsoft text-app-accent'
+      : danger
+        ? 'text-app-danger hover:bg-app-hover'
+        : 'text-app-sec hover:bg-app-hover hover:text-app-text'
+  }`;
+
+const Action: React.FC<{
+  Icon: LucideIcon;
+  label: string;
+  title?: string;
+  active?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}> = ({ Icon, label, title, active, danger, disabled, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    aria-pressed={active}
+    aria-label={title}
+    title={title || label}
+    className={stripBtn(active, danger)}
+  >
+    <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
+    {label}
+  </button>
+);
+
+const Divider = () => <span aria-hidden className="shrink-0 w-px h-7 mx-1 bg-app-border" />;
+
+/** Herramientas del modo activo, flotando sobre el documento. */
+export const ToolStrip: React.FC<EditorChromeProps> = (p) => {
+  const { activeTab, activeTool, setActiveTool, ribbonTab } = p;
+
+  const tool = (id: ToolId, Icon: LucideIcon, label: string, title?: string) => (
+    <Action
+      key={id}
+      Icon={Icon}
+      label={label}
+      title={title}
+      active={activeTool === id}
+      onClick={() => setActiveTool(activeTool === id && id !== 'select' ? 'select' : id)}
+    />
+  );
+  const menuTrigger = (Icon: LucideIcon, label: string) => (
+    <>
+      <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
+      <span className="inline-flex items-center gap-0.5">
+        {label}
+        <ChevronDown className="w-3 h-3" />
+      </span>
+    </>
+  );
+  const pick = tool('select', MousePointer2, 'Seleccionar');
+
+  const colors = (
+    <MenuButton
+      label="Color"
+      triggerClassName={stripBtn()}
+      width="sm:w-auto"
+      trigger={
+        <>
+          <span
+            className="w-[18px] h-[18px] rounded-full ring-1 ring-inset ring-black/15"
+            style={{ backgroundColor: p.activeColor }}
+          />
+          <span>Color</span>
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-1 p-1">
+        {COLORS.map((c) => (
+          <button
+            key={c.hex}
+            type="button"
+            aria-label={c.name}
+            title={c.name}
+            aria-pressed={p.activeColor === c.hex}
+            onClick={() => p.setActiveColor(c.hex)}
+            className="btn-icon"
+          >
+            <span
+              className={`w-6 h-6 rounded-full ${p.activeColor === c.hex ? 'ring-2 ring-offset-2 ring-app-accent ring-offset-app-panel' : ''}`}
+              style={{ backgroundColor: c.hex }}
+            />
+          </button>
+        ))}
+        <input
+          type="color"
+          value={p.activeColor}
+          onChange={(e) => p.setActiveColor(e.target.value)}
+          aria-label="Color personalizado"
+          title="Color personalizado"
+          className="w-9 h-9 max-md:w-11 max-md:h-11 p-1 rounded-lg bg-transparent cursor-pointer"
+        />
+      </div>
+    </MenuButton>
+  );
+
+  let content: React.ReactNode = null;
+  switch (ribbonTab) {
+    case 'home':
+      content = (
+        <>
+          {pick}
+          {tool('hand', Hand, 'Mover')}
+          <MenuButton label="Vista de páginas" triggerClassName={stripBtn()} trigger={menuTrigger(BookOpen, 'Vista')}>
+            {VIEW_MODES.map(([id, label]) => (
+              <Item key={id} label={label} checked={activeTab.viewMode === id} onClick={() => p.onViewModeChange(id)} />
+            ))}
+          </MenuButton>
+          <MenuButton
+            label="Color del papel"
+            triggerClassName={stripBtn(activeTab.readingFilter !== 'normal')}
+            trigger={menuTrigger(Contrast, 'Papel')}
+          >
+            {FILTERS.map(([id, label]) => (
+              <Item key={id} label={label} checked={activeTab.readingFilter === id} onClick={() => p.onFilterChange(id)} />
+            ))}
+          </MenuButton>
+          <Divider />
+          <Action
+            Icon={p.isSpeaking ? VolumeX : Volume2}
+            label={p.isSpeaking ? 'Parar' : 'Escuchar'}
+            title="Leer la página en voz alta"
+            active={p.isSpeaking}
+            onClick={p.onToggleTts}
+          />
+          <Action Icon={Gauge} label="Rápida" title="Lectura rápida" onClick={() => p.onOpenModal('rsvp')} />
+          <Action
+            Icon={Type}
+            label="Guiada"
+            title="Lectura guiada: resalta el inicio de cada palabra"
+            active={activeTab.bionicReading}
+            onClick={p.onToggleBionic}
+          />
+          {tool('snapshot', Copy, 'Captura', 'Guardar una zona como imagen')}
+        </>
+      );
+      break;
+    case 'edit':
+      content = (
+        <>
+          {pick}
+          {tool('edit-native-text', PenLine, 'Corregir', 'Corregir el texto del documento')}
+          {tool('patch-text', ScanSearch, 'Zona', 'Tapar y reescribir una zona')}
+          <Divider />
+          {tool('add-text', Type, 'Texto', 'Añadir texto')}
+          {tool('add-image', ImageIcon, 'Imagen', 'Añadir imagen')}
+          {tool('link', Link2, 'Enlace', 'Añadir enlace')}
+          <MenuButton
+            label="Formas"
+            triggerClassName={stripBtn(['rect', 'ellipse', 'line', 'arrow'].includes(activeTool))}
+            trigger={menuTrigger(Square, 'Formas')}
+          >
+            <Item Icon={Square} label="Rectángulo" checked={activeTool === 'rect'} onClick={() => setActiveTool('rect')} />
+            <Item Icon={Circle} label="Elipse" checked={activeTool === 'ellipse'} onClick={() => setActiveTool('ellipse')} />
+            <Item Icon={Minus} label="Línea" checked={activeTool === 'line'} onClick={() => setActiveTool('line')} />
+            <Item Icon={ArrowRight} label="Flecha" checked={activeTool === 'arrow'} onClick={() => setActiveTool('arrow')} />
+          </MenuButton>
+          {colors}
+        </>
+      );
+      break;
+    case 'comment':
+      content = (
+        <>
+          {pick}
+          {tool('highlight', Highlighter, 'Resaltar')}
+          {tool('underline', Underline, 'Subrayar')}
+          {tool('strikeout', Strikethrough, 'Tachar')}
+          <Divider />
+          {tool('sticky-note', StickyNote, 'Nota')}
+          {tool('callout', MessageSquareText, 'Globo', 'Comentario con flecha')}
+          {tool('freehand', Pencil, 'Dibujar')}
+          {tool('cloud', Cloud, 'Nube', 'Rodear con una nube')}
+          <MenuButton label="Sellos" triggerClassName={stripBtn(activeTool === 'stamp')} trigger={menuTrigger(Stamp, 'Sello')}>
+            {STAMPS.map((s) => (
+              <Item
+                key={s}
+                label={s.charAt(0) + s.slice(1).toLowerCase()}
+                checked={activeTool === 'stamp' && p.activeStamp === s}
+                onClick={() => {
+                  p.setActiveStamp(s);
+                  setActiveTool('stamp');
+                }}
+              />
+            ))}
+          </MenuButton>
+          {tool('eraser', Eraser, 'Borrar')}
+          {colors}
+        </>
+      );
+      break;
+    case 'protect':
+      content = (
+        <>
+          <Action Icon={PenTool} label="Firma" title="Crear y colocar una firma" onClick={() => p.onOpenModal('signature')} />
+          <Action Icon={ShieldCheck} label="Contraseña" title="Proteger con contraseña" onClick={p.onOpenPasswordEncrypt} />
+          <Action
+            Icon={CheckSquare}
+            label="Huella"
+            title="Huella del archivo, para detectar cambios"
+            onClick={() => p.onOpenRightPanel('security')}
+          />
+          <Divider />
+          {tool('redact-area', EyeOff, 'Censurar', 'Marcar una zona para censurar')}
+          <Action Icon={ScanSearch} label="Buscar datos" title="Buscar datos personales" onClick={p.onAutoScanPii} />
+          <Action
+            Icon={EyeOff}
+            label="Aplicar"
+            title="Eliminar para siempre lo marcado"
+            danger
+            disabled={!activeTab.objects.some((o) => o.kind === 'redaction')}
+            onClick={p.onApplyAllRedactions}
+          />
+        </>
+      );
+      break;
+    case 'organize':
+      content = (
+        <>
+          <Action Icon={LayoutGrid} label="Ordenar" title="Ordenar todas las páginas" onClick={() => p.onOpenModal('organizer')} />
+          <Divider />
+          <Action Icon={RotateCcw} label="Izquierda" title="Girar a la izquierda" onClick={() => p.onRotateCurrentPage(-90)} />
+          <Action Icon={RotateCw} label="Derecha" title="Girar a la derecha" onClick={() => p.onRotateCurrentPage(90)} />
+          <Action Icon={FilePlus2} label="Insertar" title="Insertar una página en blanco" onClick={p.onInsertBlankPage} />
+          <Action Icon={Boxes} label="Unir" title="Añadir otro PDF" onClick={p.onMergeFilePicker} />
+          <Action Icon={FileOutput} label="Extraer" title="Extraer esta página" onClick={p.onExtractCurrentPage} />
+          {tool('crop', Crop, 'Recortar')}
+          <Action Icon={Stamp} label="Marca de agua" onClick={() => p.onOpenModal('watermark-bates')} />
+          <Divider />
+          <Action
+            Icon={FileMinus2}
+            label="Eliminar"
+            title="Eliminar esta página"
+            danger
+            disabled={activeTab.pageCount <= 1}
+            onClick={p.onDeleteCurrentPage}
+          />
+        </>
+      );
+      break;
+    case 'forms':
+      content = (
+        <>
+          {pick}
+          {tool('form-text', TextCursorInput, 'Texto', 'Campo de texto')}
+          {tool('form-checkbox', CheckSquare, 'Casilla')}
+          {tool('form-dropdown', ListChecks, 'Lista', 'Lista desplegable')}
+          <Divider />
+          <Action Icon={ScanSearch} label="Detectar" title="Detectar campos automáticamente" onClick={p.onAutoDetectForms} />
+          <Action Icon={Download} label="Rellenable" title="Guardar PDF rellenable" onClick={() => p.onExportPdf()} />
+          <Action
+            Icon={FileText}
+            label="Fijar"
+            title="Guardar con los campos fijos"
+            onClick={() => p.onExportPdf({ flattenForms: true })}
+          />
+        </>
+      );
+      break;
+    case 'convert':
+      content = (
+        <>
+          <Action Icon={ScanText} label="OCR" title="Reconocer texto (OCR)" onClick={() => p.onOpenModal('ocr')} />
+          <Action Icon={Table} label="Tablas" title="Revisar las tablas detectadas" onClick={() => p.onOpenRightPanel('tables')} />
+          <Divider />
+          <Action Icon={FileText} label="Word" onClick={p.onExportWord} />
+          <Action Icon={FileSpreadsheet} label="Excel" onClick={p.onExportExcel} />
+          <Action Icon={FileImage} label="Imágenes" onClick={p.onExportImagesZip} />
+          <Divider />
+          <Action Icon={ImageIcon} label="Desde fotos" title="Crear un PDF con imágenes" onClick={p.onImagesToPdfPicker} />
+          <Action
+            Icon={FileCode2}
+            label="Desde texto"
+            title="Crear un PDF con texto Markdown"
+            onClick={() => p.onOpenModal('markdown-create')}
+          />
+        </>
+      );
+      break;
+    case 'measure':
+      content = (
+        <>
+          <MenuButton label="Escala" triggerClassName={stripBtn(activeTool === 'measure-calibrate')} trigger={menuTrigger(Ruler, 'Escala')}>
+            <div className="menu-label">
+              Actual: {activeTab.scaleCalibration.scaleLabel} ({activeTab.scaleCalibration.unit})
+            </div>
+            <Item Icon={PenLine} label="Calibrar con una medida" onClick={() => setActiveTool('measure-calibrate')} />
+            <Item Icon={Ruler} label="Usar 1:100 en metros" onClick={p.onPresetScale100} />
+          </MenuButton>
+          <Divider />
+          {tool('measure-distance', Minus, 'Distancia')}
+          {tool('measure-perimeter', Move, 'Perímetro')}
+          {tool('measure-area', Square, 'Área')}
+          <Divider />
+          <Action Icon={GitCompare} label="Comparar" title="Comparar dos versiones" onClick={() => p.onOpenModal('compare')} />
+        </>
+      );
+      break;
+    case 'ai':
+      content = (
+        <>
+          <Action Icon={Sparkles} label="Preguntar" title="Resumir y preguntar al documento" onClick={() => p.onOpenRightPanel('ai')} />
+          <Action Icon={Network} label="Mapa" title="Mapa mental" onClick={() => p.onOpenRightPanel('mindmap')} />
+          <Action Icon={Table} label="Tablas" onClick={() => p.onOpenRightPanel('tables')} />
+          <Action Icon={Workflow} label="Automatizar" title="Varias tareas de una vez" onClick={() => p.onOpenRightPanel('pipelines')} />
+          <Divider />
+          <Action Icon={Users} label="En equipo" title="Revisar en equipo" active={p.isCollabConnected} onClick={() => p.onOpenRightPanel('collab')} />
+        </>
+      );
+  }
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Herramientas"
+      className="floating anim-rise pointer-events-auto max-w-full flex items-center gap-0.5 p-1 rounded-xl overflow-x-auto no-scrollbar"
+      key={ribbonTab}
+    >
+      {content}
+    </div>
+  );
+};
+
+/** Página actual y único control de zoom. */
+export const ViewControls: React.FC<EditorChromeProps> = (p) => {
+  const { activeTab } = p;
+  const [pageText, setPageText] = useState<string | null>(null);
+  const commit = () => {
+    const n = Number(pageText);
+    if (pageText && Number.isInteger(n)) p.onJumpToPage(Math.max(0, Math.min(activeTab.pageCount - 1, n - 1)));
+    setPageText(null);
+  };
+  const isReflow = activeTab.viewMode === 'reflow';
+  return (
+    <div className="floating pointer-events-auto flex items-center rounded-full px-1 h-11 text-sm text-app-sec">
+      <button
+        type="button"
+        disabled={activeTab.currentPage <= 0}
+        onClick={() => p.onJumpToPage(activeTab.currentPage - 1)}
+        aria-label="Página anterior"
+        className="btn-icon !rounded-full max-sm:hidden"
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+      <label className="flex items-center gap-1 px-1.5 tabular-nums whitespace-nowrap">
+        <input
+          inputMode="numeric"
+          aria-label="Ir a la página"
+          value={pageText ?? String(activeTab.currentPage + 1)}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => setPageText(e.target.value.replace(/\D/g, ''))}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          style={{ width: `${Math.max(2, String(activeTab.pageCount).length) + 1.2}ch` }}
+          className="h-7 max-md:h-11 text-center rounded-md bg-transparent hover:bg-app-hover focus:bg-app-hover text-app-text"
+        />
+        <span>de {activeTab.pageCount}</span>
+      </label>
+      <button
+        type="button"
+        disabled={activeTab.currentPage >= activeTab.pageCount - 1}
+        onClick={() => p.onJumpToPage(activeTab.currentPage + 1)}
+        aria-label="Página siguiente"
+        className="btn-icon !rounded-full max-sm:hidden"
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+      {!isReflow && (
+        <>
+          <span aria-hidden className="w-px h-5 mx-1 bg-app-border" />
+          <button
+            type="button"
+            onClick={() => p.onZoomChange(activeTab.zoom - 0.15)}
+            aria-label="Alejar"
+            title="Alejar (Ctrl −)"
+            className="btn-icon !rounded-full"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+          <MenuButton
+            label="Zoom"
+            side="top"
+            align="right"
+            width="sm:w-52"
+            triggerClassName="h-9 max-md:h-11 min-w-[52px] rounded-lg text-app-text tabular-nums hover:bg-app-hover transition-colors"
+            trigger={`${Math.round(activeTab.zoom * 100)} %`}
+          >
+            <Item label="Ajustar al ancho" onClick={p.onFitWidth} />
+            <Item label="Página completa" onClick={p.onFitPage} />
+            <Rule />
+            {[50, 75, 100, 125, 150, 200, 300, 400].map((z) => (
+              <Item
+                key={z}
+                label={`${z} %`}
+                checked={Math.round(activeTab.zoom * 100) === z}
+                onClick={() => p.onZoomChange(z / 100)}
+              />
+            ))}
+          </MenuButton>
+          <button
+            type="button"
+            onClick={() => p.onZoomChange(activeTab.zoom + 0.15)}
+            aria-label="Acercar"
+            title="Acercar (Ctrl +)"
+            className="btn-icon !rounded-full"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
+/** Barra inferior del móvil. Volver a tocar el modo activo regresa a la lectura. */
+export const MobileBar: React.FC<EditorChromeProps> = (p) => {
+  const cls = (active: boolean) =>
+    `flex-1 flex flex-col items-center justify-center gap-0.5 h-14 w-full text-xs transition-colors ${
+      active ? 'text-app-accent font-medium' : 'text-app-sec'
+    }`;
+  const inMore = MORE_MODES.some((m) => m.id === p.ribbonTab);
+  return (
+    <nav
+      aria-label="Modos"
+      className="md:hidden bar relative z-30 shrink-0 border-t border-app-border flex safe-bottom select-none"
+    >
+      {MODES.filter((m) => m.id !== 'home').map((m) => {
+        const active = p.ribbonTab === m.id;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => chooseMode(p, active ? 'home' : m.id)}
+            className={cls(active)}
+          >
+            <m.Icon className="w-[22px] h-[22px]" strokeWidth={1.75} />
+            {m.label}
+          </button>
+        );
+      })}
+      <div className="flex-1 [&>div]:w-full">
+        <MenuButton
+          label="Más herramientas"
+          side="top"
+          align="right"
+          triggerClassName={cls(inMore)}
+          trigger={
+            <>
+              <MoreHorizontal className="w-[22px] h-[22px]" strokeWidth={1.75} />
+              Más
+            </>
+          }
+        >
+          <MoreMenuItems {...p} />
+        </MenuButton>
+      </div>
+    </nav>
   );
 };

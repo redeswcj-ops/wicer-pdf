@@ -1,6 +1,6 @@
 {
   "id": "/?app=wicer-pdf",
-  "name": "WICER PDF — Editor PDF Profesional & IA Local",
+  "name": "WICER PDF — Editor PDF Profesional",
   "short_name": "WICER PDF",
   "description": "WICER PDF: edición nativa de PDFs, OCR local, cifrado AES-256, firma eSign, medición AEC, extracción de tablas a Excel y colaboración P2P sin nube.",
   "start_url": "/",
@@ -8,16 +8,14 @@
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
-  "background_color": "#ecf2fa",
-  "theme_color": "#f4f7fd",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "categories": ["productivity", "business", "utilities"],
   "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "file_handlers": [
     {

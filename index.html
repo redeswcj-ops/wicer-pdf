@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="es" data-theme="daylight">
+<html lang="es" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f7fd" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="application-name" content="WICER PDF" />
     <meta name="apple-mobile-web-app-title" content="WICER PDF" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -32,7 +32,10 @@
       property="og:description"
       content="Todas las herramientas PDF en un solo clic: editar texto, unir, dividir, PDF a Word/Excel, OCR, firma electrónica y contraseña AES-256. 100% gratis y privado."
     />
-    <meta property="og:image" content="https://pdf.wicer.app/icon.svg" />
+    <meta property="og:image" content="https://pdf.wicer.app/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:image" content="https://pdf.wicer.app/og-image.png" />
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -44,12 +47,10 @@
 
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Fija el tema antes de pintar. Archivo aparte porque la CSP no admite código en línea. -->
+    <script src="/theme.js"></script>
 
     <!-- Structured Data: SoftwareApplication + FAQPage -->
     <script type="application/ld+json">
@@ -129,19 +130,20 @@
     <noscript>
       <main style="max-width: 780px; margin: 40px auto; font-family: sans-serif; padding: 0 16px;">
         <h1>WICER PDF — Editor PDF Gratis Online Sin Límites y 100% Privado</h1>
-        <p>
-          Edita texto PDF, une, divide, convierte a Word y Excel, firma y protege tus documentos directamente en tu dispositivo sin subir archivos a la nube.
-        </p>
+        <p id="intro">Edita texto PDF, une, divide, convierte a Word y Excel, firma y protege tus documentos directamente en tu dispositivo sin subir archivos a la nube.</p>
         <ul>
-          <li><a href="/editar-pdf">Editar PDF gratis</a></li>
-          <li><a href="/unir-pdf">Unir PDF gratis</a></li>
-          <li><a href="/dividir-pdf">Dividir y organizar PDF</a></li>
-          <li><a href="/pdf-a-word">Convertir PDF a Word (.docx)</a></li>
-          <li><a href="/pdf-a-excel">Convertir PDF a Excel (.xlsx)</a></li>
-          <li><a href="/imagenes-a-pdf">Imágenes JPG/PNG a PDF</a></li>
-          <li><a href="/ocr-pdf">OCR para PDFs escaneados</a></li>
-          <li><a href="/firmar-pdf">Firmar PDF online</a></li>
-          <li><a href="/proteger-pdf">Proteger PDF con contraseña</a></li>
+          <li><a href="/editar-pdf">Editar PDF</a></li>
+          <li><a href="/unir-pdf">Unir PDF</a></li>
+          <li><a href="/dividir-pdf">Dividir PDF</a></li>
+          <li><a href="/pdf-a-word">PDF a Word</a></li>
+          <li><a href="/pdf-a-excel">PDF a Excel</a></li>
+          <li><a href="/imagenes-a-pdf">Fotos a PDF</a></li>
+          <li><a href="/pdf-a-imagenes">PDF a Imágenes</a></li>
+          <li><a href="/ocr-pdf">OCR PDF</a></li>
+          <li><a href="/firmar-pdf">Firmar PDF</a></li>
+          <li><a href="/proteger-pdf">Proteger PDF</a></li>
+          <li><a href="/censurar-pdf">Censurar PDF</a></li>
+          <li><a href="/comparar-pdf">Comparar PDFs</a></li>
         </ul>
       </main>
     </noscript>

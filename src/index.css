@@ -3,59 +3,60 @@
 @tailwind utilities;
 
 @layer base {
-  /* Default Theme: Claro Zafiro (Bright, airy, restful cool-pearl & sapphire) */
+  /* Claro y Oscuro. El valor «auto» se resuelve a uno de los dos en la app. */
   :root,
-  [data-theme='daylight'] {
-    --ui-canvas: 236 242 250;       /* #ecf2fa - Soft sky-pearl backdrop behind PDF pages */
-    --ui-topbar: 244 247 253;       /* #f4f7fd - Subtle top tab strip */
-    --ui-panel: 255 255 255;        /* #ffffff - Crisp clean Ribbon & Sidebars */
-    --ui-card: 247 250 254;         /* #f7fafe - Elevated cards & inputs */
-    --ui-hover: 235 241 251;        /* #ebf1fb - Gentle hover highlight */
-    --ui-border: 216 226 240;       /* #d8e2f0 - Soft refined borders */
-    --ui-border-strong: 190 205 227;/* #becde3 */
-    --ui-text: 23 37 64;            /* #172540 - Deep navy-slate ink (softer than pure black) */
-    --ui-text-sec: 71 89 122;       /* #47597a - Pleasant medium slate */
-    --ui-text-muted: 116 134 166;   /* #7486a6 - Muted labels */
-    --ui-accent: 79 70 229;         /* #4f46e5 - Royal Indigo */
-    --ui-accent-soft: 238 242 255;  /* #eef2ff */
-    --ui-scroll-track: rgba(226, 234, 246, 0.7);
-    --ui-scroll-thumb: rgba(148, 166, 196, 0.65);
+  [data-theme='light'] {
+    color-scheme: light;
+    --ui-canvas: 245 245 247;
+    --ui-topbar: 255 255 255;
+    --ui-panel: 255 255 255;
+    --ui-card: 245 245 247;
+    --ui-hover: 236 236 240;
+    --ui-border: 224 224 230;
+    --ui-border-strong: 142 142 150;
+    --ui-text: 29 29 31;
+    --ui-text-sec: 81 81 86;
+    --ui-text-muted: 106 106 112;
+    --ui-accent: 0 113 227;
+    --ui-accent-hover: 0 98 199;
+    --ui-accent-text: 0 102 204;
+    --ui-accent-soft: 230 241 253;
+    --ui-danger: 209 26 42;
+    --ui-danger-hover: 178 18 32;
+    --ui-danger-text: 192 20 36;
+    --ui-danger-soft: 253 236 238;
+    --ui-warn-text: 138 84 0;
+    --ui-warn-soft: 255 244 222;
+    --ui-ok: 36 138 61;
+    --ui-scroll-thumb: rgba(120, 120, 128, 0.4);
+    --ui-shadow: rgba(0, 0, 0, 0.12);
   }
 
-  /* Theme 2: Crema Cálido (Warm paper comfort, low blue light for long sessions) */
-  [data-theme='sand'] {
-    --ui-canvas: 241 236 226;       /* #f1ece2 - Warm linen backdrop */
-    --ui-topbar: 247 243 235;       /* #f7f3eb */
-    --ui-panel: 253 251 247;        /* #fdfbf7 - Soft ivory surface */
-    --ui-card: 246 242 233;         /* #f6f2e9 */
-    --ui-hover: 237 231 218;        /* #ede7da */
-    --ui-border: 222 214 198;       /* #ded6c6 */
-    --ui-border-strong: 199 189 169;/* #c7bda9 */
-    --ui-text: 41 37 36;            /* #292524 - Warm espresso-charcoal */
-    --ui-text-sec: 87 83 78;        /* #57534e */
-    --ui-text-muted: 133 127 118;   /* #857f76 */
-    --ui-accent: 13 148 136;        /* #0d9488 - Botanical Teal */
-    --ui-accent-soft: 230 247 245;
-    --ui-scroll-track: rgba(235, 229, 216, 0.7);
-    --ui-scroll-thumb: rgba(168, 159, 142, 0.65);
-  }
-
-  /* Theme 3: Oscuro Nórdico Suave (Restful ocean-slate twilight — never pitch black!) */
-  [data-theme='twilight'] {
-    --ui-canvas: 29 38 59;          /* #1d263b - Soft Nordic ocean-slate */
-    --ui-topbar: 24 32 50;          /* #182032 - Gentle twilight header */
-    --ui-panel: 35 46 70;           /* #232e46 - Pleasant blue-slate Ribbon & Sidebars */
-    --ui-card: 43 56 84;            /* #2b3854 - Luminous slate cards & inputs */
-    --ui-hover: 53 68 101;          /* #354465 */
-    --ui-border: 62 79 115;         /* #3e4f73 */
-    --ui-border-strong: 82 103 145; /* #526791 */
-    --ui-text: 241 245 252;         /* #f1f5fc */
-    --ui-text-sec: 196 208 230;     /* #c4d0e6 */
-    --ui-text-muted: 146 163 194;   /* #92a3c2 */
-    --ui-accent: 99 102 241;        /* #6366f1 */
-    --ui-accent-soft: 49 58 99;
-    --ui-scroll-track: rgba(29, 38, 59, 0.7);
-    --ui-scroll-thumb: rgba(110, 130, 170, 0.55);
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --ui-canvas: 28 28 30;
+    --ui-topbar: 36 36 38;
+    --ui-panel: 44 44 46;
+    --ui-card: 56 56 59;
+    --ui-hover: 68 68 71;
+    --ui-border: 66 66 70;
+    --ui-border-strong: 124 124 130;
+    --ui-text: 245 245 247;
+    --ui-text-sec: 209 209 214;
+    --ui-text-muted: 174 174 180;
+    --ui-accent: 0 113 227;
+    --ui-accent-hover: 25 131 240;
+    --ui-accent-text: 100 180 255;
+    --ui-accent-soft: 30 58 92;
+    --ui-danger: 214 40 54;
+    --ui-danger-hover: 228 62 75;
+    --ui-danger-text: 255 148 143;
+    --ui-danger-soft: 82 36 40;
+    --ui-warn-text: 255 208 120;
+    --ui-warn-soft: 74 58 28;
+    --ui-ok: 48 209 88;
+    --ui-scroll-thumb: rgba(152, 152, 160, 0.45);
+    --ui-shadow: rgba(0, 0, 0, 0.5);
   }
 
   * {
@@ -63,7 +64,9 @@
   }
 
   body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.006em;
     user-select: none;
     background-color: rgb(var(--ui-canvas));
     color: rgb(var(--ui-text));
@@ -78,7 +81,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--ui-scroll-track);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -87,7 +90,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.65);
+  background: rgb(var(--ui-border-strong));
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -121,16 +124,99 @@
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.55);
+    box-shadow: 0 0 0 0 rgba(0, 113, 227, 0.55);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(79, 70, 229, 0);
+    box-shadow: 0 0 0 8px rgba(0, 113, 227, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+    box-shadow: 0 0 0 0 rgba(0, 113, 227, 0);
   }
 }
 
 .highlight-flash {
   animation: pulse-ring 1.4s ease-out 2;
+}
+
+/* Controles base */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-primary {
+    @apply bg-app-accent text-white hover:bg-app-accenthover;
+  }
+  .btn-secondary {
+    @apply bg-app-card text-app-text hover:bg-app-hover;
+  }
+  .btn-danger {
+    @apply bg-app-danger text-white hover:bg-app-dangerhover;
+  }
+  .btn-icon {
+    @apply inline-flex items-center justify-center shrink-0 w-9 h-9 rounded-lg text-app-sec transition-colors duration-150 hover:bg-app-hover hover:text-app-text disabled:opacity-35 disabled:pointer-events-none;
+  }
+  .btn-icon[aria-pressed='true'],
+  .btn-icon[aria-expanded='true'] {
+    @apply bg-app-accentsoft text-app-accent;
+  }
+  .field {
+    @apply w-full h-10 px-3 rounded-lg bg-app-card border border-app-borderstrong/60 text-sm text-app-text placeholder:text-app-muted outline-none focus:border-app-accent focus:ring-2 focus:ring-app-accent/25;
+  }
+  .menu {
+    @apply bg-app-panel border border-app-border rounded-xl p-1.5;
+    box-shadow: 0 12px 40px var(--ui-shadow);
+  }
+  .menu-item {
+    @apply w-full flex items-center gap-2.5 min-h-9 px-2.5 rounded-lg text-left text-sm text-app-text transition-colors duration-150 hover:bg-app-hover disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .menu-label {
+    @apply px-2.5 pt-2.5 pb-1 text-xs font-medium text-app-muted;
+  }
+  /* Barra translúcida */
+  .bar {
+    background-color: rgb(var(--ui-topbar) / 0.82);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+  .floating {
+    background-color: rgb(var(--ui-panel) / 0.92);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    border: 1px solid rgb(var(--ui-border));
+    box-shadow: 0 6px 24px var(--ui-shadow);
+  }
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid rgb(var(--ui-accent-text));
+  outline-offset: 2px;
+}
+
+@keyframes wicer-rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes wicer-sheet {
+  from { transform: translateY(100%); }
+}
+.anim-rise { animation: wicer-rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.anim-sheet { animation: wicer-sheet 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+/* En pantallas táctiles, todo control mide al menos 44 px */
+@media (pointer: coarse), (max-width: 767px) {
+  .btn, .field, .menu-item { min-height: 44px; }
+  .btn-icon { width: 44px; height: 44px; }
+  .touch-area button, .touch-area select, .touch-area input:not([type='checkbox']):not([type='radio']):not([type='range']) { min-height: 44px; }
+  .touch-area button { min-width: 44px; }
+  input, select, textarea { font-size: 16px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

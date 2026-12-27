@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { Overlay } from './dialogs';
 import { PdfPasswordProtectionConfig } from '../services/encryptionEngine';
 
 interface PasswordEncryptModalProps {
@@ -49,44 +50,44 @@ export const PasswordEncryptModal: React.FC<PasswordEncryptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+    <Overlay label="Proteger con contraseña" onClose={onClose}>
       <div className="w-full max-w-lg rounded-2xl bg-app-panel border border-app-border shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-app-topbar border-b border-app-border">
-          <div className="flex items-center gap-2 text-sm font-bold text-app-text">
-            <Lock className="w-4 h-4 text-emerald-600" />
-            <span>Cifrado con Contraseña & Bóveda AES-256</span>
+          <div className="flex items-center gap-2 text-sm font-semibold text-app-text">
+            <Lock className="w-4 h-4 text-app-accent" />
+            <span>Proteger con contraseña</span>
           </div>
-          <button type="button" onClick={onClose} className="text-app-muted hover:text-app-text">
+          <button type="button" onClick={onClose} className="btn-icon -mr-2" aria-label="Cerrar">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <div className="space-y-1.5">
-            <span className="text-app-muted font-semibold uppercase text-[10px]">Modo Criptográfico</span>
+            <span className="text-app-sec font-medium text-xs">Formato</span>
             <div className="grid grid-cols-1 gap-2">
               {[
                 {
                   id: 'standard-pdf' as const,
-                  title: 'PDF Protegido Estándar (.pdf)',
-                  desc: 'Pide contraseña al abrir en Adobe Reader, Foxit, Chrome, Edge y móviles + control de permisos.',
+                  title: 'PDF con contraseña (recomendado)',
+                  desc: 'Cifrado AES-256. Pide la contraseña en cualquier lector actual.',
                 },
                 {
                   id: 'aes256-html-capsule' as const,
-                  title: 'Cápsula Auto-Descifrable AES-256-GCM (.html)',
-                  desc: 'Cifrado autenticado NIST AES-256-GCM (PBKDF2 250.000 iteraciones) abrible en cualquier navegador sin instalar nada.',
+                  title: 'Archivo para el navegador (.html)',
+                  desc: 'Se abre con la contraseña en cualquier navegador, sin instalar nada.',
                 },
                 {
                   id: 'aes256-vault' as const,
-                  title: 'Bóveda Binaria Pura AES-256-GCM (.aes256)',
-                  desc: 'Contenedor cifrado binario reabrible arrastrándolo directamente a WICER PDF.',
+                  title: 'Archivo privado de WICER (.aes256)',
+                  desc: 'Solo se abre arrastrándolo a WICER PDF.',
                 },
               ].map((opt) => (
                 <label
                   key={opt.id}
                   className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
                     cfg.mode === opt.id
-                      ? 'bg-indigo-500/12 border-indigo-500 text-app-text'
+                      ? 'bg-app-accentsoft border-app-accent text-app-text'
                       : 'bg-app-card border-app-border text-app-sec hover:border-app-borderstrong'
                   }`}
                 >
@@ -95,11 +96,11 @@ export const PasswordEncryptModal: React.FC<PasswordEncryptModalProps> = ({
                     name="encMode"
                     checked={cfg.mode === opt.id}
                     onChange={() => setCfg({ ...cfg, mode: opt.id })}
-                    className="mt-0.5 accent-indigo-600"
+                    className="mt-0.5 accent-app-accent"
                   />
                   <div>
-                    <div className="font-bold text-app-text">{opt.title}</div>
-                    <div className="text-[11px] text-app-muted">{opt.desc}</div>
+                    <div className="font-semibold text-app-text">{opt.title}</div>
+                    <div className="text-xs text-app-muted">{opt.desc}</div>
                   </div>
                 </label>
               ))}
@@ -109,27 +110,27 @@ export const PasswordEncryptModal: React.FC<PasswordEncryptModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="space-y-1">
               <span className="text-app-text font-semibold flex items-center gap-1">
-                <KeyRound className="w-3.5 h-3.5 text-emerald-600" /> Contraseña de Apertura *
+                <KeyRound className="w-3.5 h-3.5 text-app-accent" /> Contraseña para abrir
               </span>
               <input
                 type="password"
                 required
                 value={cfg.userPassword}
                 onChange={(e) => setCfg({ ...cfg, userPassword: e.target.value })}
-                placeholder="Clave requerida para abrir"
-                className="w-full bg-app-card border border-app-border rounded-lg px-3 py-2 text-app-text focus:outline-none focus:border-indigo-500"
+                placeholder=""
+                className="field"
               />
             </label>
 
             {cfg.mode === 'standard-pdf' && (
               <label className="space-y-1">
-                <span className="text-app-text font-semibold">Contraseña Propietario (Permisos)</span>
+                <span className="text-app-text font-semibold">Contraseña de permisos</span>
                 <input
                   type="password"
                   value={cfg.ownerPassword}
                   onChange={(e) => setCfg({ ...cfg, ownerPassword: e.target.value })}
-                  placeholder="Opcional (por defecto igual)"
-                  className="w-full bg-app-card border border-app-border rounded-lg px-3 py-2 text-app-text focus:outline-none focus:border-indigo-500"
+                  placeholder="Opcional"
+                  className="field"
                 />
               </label>
             )}
@@ -137,72 +138,76 @@ export const PasswordEncryptModal: React.FC<PasswordEncryptModalProps> = ({
 
           {cfg.mode === 'standard-pdf' && (
             <div className="p-3 rounded-xl bg-app-card border border-app-border space-y-2">
-              <div className="text-[11px] font-bold text-app-text">Restricciones y Permisos del Documento PDF</div>
-              <div className="grid grid-cols-2 gap-2 text-[11px] text-app-sec">
+              <div className="text-xs font-semibold text-app-text">Permisos</div>
+              <div className="grid grid-cols-2 gap-2 text-xs text-app-sec">
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={cfg.allowPrinting}
                     onChange={(e) => setCfg({ ...cfg, allowPrinting: e.target.checked })}
-                    className="accent-indigo-600"
+                    className="accent-app-accent"
                   />
-                  <span>Permitir Impresión</span>
+                  <span>Imprimir</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={cfg.allowCopying}
                     onChange={(e) => setCfg({ ...cfg, allowCopying: e.target.checked })}
-                    className="accent-indigo-600"
+                    className="accent-app-accent"
                   />
-                  <span>Permitir Copiar Texto</span>
+                  <span>Copiar texto</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={cfg.allowModifying}
                     onChange={(e) => setCfg({ ...cfg, allowModifying: e.target.checked })}
-                    className="accent-indigo-600"
+                    className="accent-app-accent"
                   />
-                  <span>Permitir Modificar Páginas</span>
+                  <span>Modificar páginas</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={cfg.allowAnnotating}
                     onChange={(e) => setCfg({ ...cfg, allowAnnotating: e.target.checked })}
-                    className="accent-indigo-600"
+                    className="accent-app-accent"
                   />
-                  <span>Permitir Comentarios</span>
+                  <span>Comentar</span>
                 </label>
               </div>
+              <p className="text-xs text-app-muted">
+                Estas restricciones dependen de que el lector las respete. Si no pones una contraseña de propietario
+                distinta, quien abra el PDF podrá quitarlas.
+              </p>
             </div>
           )}
 
-          {err && <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-600 font-medium">{err}</div>}
+          {err && <div className="p-2.5 rounded-lg bg-app-dangersoft border border-app-danger/35 text-app-danger font-medium">{err}</div>}
 
           <div className="flex items-center justify-between pt-2">
-            <span className="text-[11px] text-app-muted truncate max-w-[210px]">Origen: {docName}</span>
+            <span className="text-xs text-app-muted truncate max-w-[210px]">{docName}</span>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-lg bg-app-card border border-app-border text-app-sec hover:bg-app-hover"
+                className="btn btn-secondary"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold disabled:opacity-50"
+                className="btn btn-primary"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{busy ? 'Cifrando...' : 'Cifrar y Descargar'}</span>
+                <span>{busy ? 'Protegiendo…' : 'Proteger y descargar'}</span>
               </button>
             </div>
           </div>
         </form>
       </div>
-    </div>
+    </Overlay>
   );
 };

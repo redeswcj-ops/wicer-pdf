@@ -14,6 +14,7 @@ import {
   WatermarkConfig,
 } from '../types/pdf';
 import { PeerPresence } from '../services/p2pCollab';
+import { askText } from './dialogs';
 import { startPdfPageRender } from '../services/pdfEngine';
 import {
   createScaleCalibration,
@@ -53,7 +54,56 @@ interface PdfPageCanvasProps {
   onRequestImageUploadAt: (pageIndex: number, pt: NormalizedPoint) => void;
   remoteCursors?: PeerPresence[];
   onCursorMoveNormalized?: (pageIndex: number, pt: NormalizedPoint) => void;
-  onRequestOcr?: () => void;
+}
+
+/** Contenido derecho dentro de una caja girada: mismo hueco, con los ejes intercambiados. */
+function uprightStyle(turn: number, boxW: number, boxH: number): React.CSSProperties {
+  const sideways = turn % 180 !== 0;
+  return {
+    position: 'absolute',
+    left: turn === 90 || turn === 180 ? boxW : 0,
+    top: turn === 180 || turn === 270 ? boxH : 0,
+    width: sideways ? boxH : boxW,
+    height: sideways ? boxW : boxH,
+    transform: turn ? `rotate(${turn}deg)` : undefined,
+    transformOrigin: '0 0',
+  };
+}
+
+/** Letras equivalentes a las que se usarán al exportar. */
+const BLOCK_FONTS: Record<string, string> = {
+  sans: 'Helvetica, Arial, sans-serif',
+  serif: '"Times New Roman", Times, serif',
+  mono: '"Courier New", Courier, monospace',
+};
+
+/** El color más repetido justo alrededor de una zona de la página. */
+function colorAround(
+  canvas: HTMLCanvasElement,
+  box: { x: number; y: number; width: number; height: number }
+): string | undefined {
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return undefined;
+    const x0 = Math.max(0, Math.floor(box.x * canvas.width) - 2);
+    const y0 = Math.max(0, Math.floor(box.y * canvas.height) - 2);
+    const w = Math.max(1, Math.min(canvas.width - x0, Math.ceil(box.width * canvas.width) + 4));
+    const h = Math.max(1, Math.min(canvas.height - y0, Math.ceil(box.height * canvas.height) + 4));
+    const { data } = ctx.getImageData(x0, y0, w, h);
+    const votes = new Map<string, number>();
+    let best = '';
+    const vote = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      const hex = '#' + [data[i], data[i + 1], data[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+      votes.set(hex, (votes.get(hex) ?? 0) + 1);
+      if (!best || votes.get(hex)! > votes.get(best)!) best = hex;
+    };
+    for (let x = 0; x < w; x++) [0, h - 1].forEach((y) => vote(x, y));
+    for (let y = 0; y < h; y++) [0, w - 1].forEach((x) => vote(x, y));
+    return best || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
@@ -88,7 +138,6 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   onRequestImageUploadAt,
   remoteCursors = [],
   onCursorMoveNormalized,
-  onRequestOcr,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -151,6 +200,12 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     };
   };
 
+  /** Cambia un texto; la primera vez guarda el color que hay detrás, para taparlo sin que se note. */
+  const editBlock = (blk: NativeTextBlock, patch: Partial<NativeTextBlock>) => {
+    const bgColor = blk.bgColor ?? (canvasRef.current ? colorAround(canvasRef.current, blk) : undefined);
+    onUpdateNativeBlock(blk.id, bgColor ? { bgColor, ...patch } : patch);
+  };
+
   const isTouchDrawingTool =
     activeTool === 'patch-text' ||
     activeTool === 'freehand' ||
@@ -166,7 +221,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     activeTool === 'crop' ||
     activeTool === 'snapshot';
 
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const handlePointerDown = async (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const pt = getNormalizedPoint(e);
 
@@ -224,7 +279,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         color: activeTool === 'add-text' ? activeColor : '#1e40af',
         opacity: 1,
         fontSize: 12,
-        author: 'Usuario Studio',
+        author: 'Yo',
         createdAt: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
         status: 'open',
         replies: [],
@@ -264,8 +319,13 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     }
 
     if (activeTool === 'link') {
-      const target = window.prompt('Introduce una URL (https://...) o número de página destino (ej. 2):', '2');
-      if (!target) return;
+      const target = await askText({
+        title: 'Añadir enlace',
+        label: 'Dirección web o número de página',
+        placeholder: 'https://… o 2',
+        confirmLabel: 'Añadir',
+      });
+      if (!target?.trim()) return;
       const asPage = /^\d+$/.test(target.trim()) ? parseInt(target.trim(), 10) - 1 : undefined;
       onAddObject({
         id: `lnk-${Date.now()}`,
@@ -322,11 +382,14 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       const nextPts = [...polyPts, pt];
       if ((activeTool === 'measure-calibrate' || activeTool === 'measure-distance') && nextPts.length === 2) {
         if (activeTool === 'measure-calibrate') {
-          const input = window.prompt(
-            'Distancia real entre los 2 puntos seleccionados (ej. 5 para la barra patrón de 5.00 m):',
-            '5'
-          );
-          const val = parseFloat((input || '5').replace(',', '.'));
+          const input = await askText({
+            title: 'Calibrar la escala',
+            message: 'Escribe la distancia real entre los dos puntos que has marcado.',
+            label: `Distancia (${scaleCalibration.unit})`,
+            placeholder: '5',
+            confirmLabel: 'Calibrar',
+          });
+          const val = parseFloat((input ?? '').replace(',', '.'));
           if (!isNaN(val) && val > 0) {
             onUpdateCalibration(
               createScaleCalibration(nextPts[0], nextPts[1], val, scaleCalibration.unit, `Calibrado (${val} ${scaleCalibration.unit})`)
@@ -621,53 +684,21 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 
   return (
     <div className="relative flex flex-col items-center mb-6">
-      {/* Contextual Guidance Banner when Native Text Edit or Patch Zone Mode is active */}
-      {activeTool === 'patch-text' && (
-        <div className="w-full max-w-full mb-2 px-3 py-1.5 rounded-xl bg-emerald-600/12 border border-emerald-500/35 text-[11px] text-app-text">
-          <strong className="text-emerald-700">Corregir Zona (Sin OCR):</strong> Arrastra un rectángulo sobre cualquier cifra o palabra del PDF para cubrirla con su color de fondo exacto y reescribirla al instante.
-        </div>
-      )}
-
-      {activeTool === 'edit-native-text' && (
-        <div className="w-full max-w-full mb-2 px-3 py-1.5 rounded-xl bg-indigo-600/12 border border-indigo-500/35 text-[11px] text-app-text flex flex-wrap items-center justify-between gap-2">
-          {nativeBlocks.length > 0 ? (
-            <span>
-              <strong className="text-indigo-600">Edición Directa Activa:</strong> Toca cualquier recuadro azul de texto para editarlo ({nativeBlocks.length} bloques en esta página).
-            </span>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between w-full gap-2">
-              <span>
-                <strong className="text-amber-600">Página sin texto seleccionable (escaneada):</strong> Ejecuta OCR para hacerla editable o usa &quot;Añadir Texto&quot;.
-              </span>
-              {onRequestOcr && (
-                <button
-                  type="button"
-                  onClick={onRequestOcr}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold text-[11px]"
-                >
-                  Ejecutar OCR Local
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Page Badge + Active Multi-Point Measurement Banner */}
-      <div className="flex items-center justify-between w-full max-w-full mb-1.5 px-1 text-[11px] text-app-muted">
+      <div className="flex items-center justify-between w-full max-w-full mb-1.5 px-1 text-xs text-app-muted">
         <span>
           Página <strong className="text-app-text">{pageIndex + 1}</strong> de {totalPages}
         </span>
         {polyPts.length > 0 && (
-          <div className="flex items-center gap-2 bg-indigo-600 text-white px-2.5 py-0.5 rounded-full text-xs shadow">
+          <div className="flex items-center gap-2 bg-app-accent text-white px-2.5 py-0.5 rounded-full text-xs shadow">
             <span>{polyPts.length} puntos marcados</span>
             {(activeTool === 'measure-perimeter' || activeTool === 'measure-area') && polyPts.length >= 2 && (
               <button
                 type="button"
                 onClick={finishPolygonMeasurement}
-                className="flex items-center gap-1 bg-white text-indigo-700 font-semibold px-2 py-0.2 rounded-full"
+                className="flex items-center gap-1 bg-white text-app-accent font-semibold px-2 py-0.5 rounded-full"
               >
-                <Check className="w-3 h-3" /> Finalizar Medición
+                <Check className="w-3 h-3" /> Terminar
               </button>
             )}
           </div>
@@ -682,7 +713,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         style={{ width: dims.width, height: dims.height }}
-        className={`relative bg-white shadow-xl shadow-slate-500/20 rounded-sm overflow-hidden ring-1 ring-black/10 ${
+        className={`relative bg-white shadow-lg shadow-black/10 rounded-sm overflow-hidden ring-1 ring-black/10 ${
           isTouchDrawingTool ? 'touch-none' : ''
         } ${
           activeTool === 'hand'
@@ -709,7 +740,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 fontSize: `${watermark.fontSize * zoom}px`,
                 transform: `rotate(${-watermark.rotation}deg)`,
               }}
-              className="font-extrabold tracking-widest uppercase whitespace-nowrap select-none"
+              className="font-semibold tracking-widest uppercase whitespace-nowrap select-none"
             >
               {watermark.text}
             </span>
@@ -819,18 +850,31 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               }}
               className={`absolute transition-all flex items-center ${
                 isEditingThis
-                  ? 'ring-2 ring-indigo-600 z-30 shadow-md rounded-xs'
+                  ? 'ring-2 ring-app-accent z-30 shadow-md rounded-xs'
                   : blk.isModified || blk.isDeleted
-                    ? 'ring-1 ring-emerald-500/50 hover:ring-indigo-500 z-10'
-                    : 'bg-indigo-500/10 ring-1 ring-indigo-500/40 hover:bg-indigo-500/20 hover:ring-indigo-600 rounded-xs cursor-pointer z-10'
+                    ? 'ring-1 ring-app-accent/50 hover:ring-app-accent z-10'
+                    : 'bg-[#0071e3]/10 ring-1 ring-[#0071e3]/40 hover:bg-[#0071e3]/20 hover:ring-[#0071e3] rounded-xs cursor-pointer z-10'
               }`}
               title={activeTool === 'edit-native-text' ? `Toca para editar: "${blk.currentText}"` : undefined}
             >
               {(blk.isModified || blk.isDeleted) && (
                 <span
                   style={{
+                    ...(blk.rotation
+                      ? {
+                          ...uprightStyle(
+                            blk.rotation,
+                            blk.width * dims.width,
+                            blk.height * dims.height
+                          ),
+                          width: 'max-content',
+                          backgroundColor: blk.bgColor || '#ffffff',
+                        }
+                      : {}),
                     fontSize: `${blk.fontSizePt * zoom}px`,
+                    fontFamily: BLOCK_FONTS[blk.fontFamily ?? 'sans'],
                     fontWeight: blk.bold ? 700 : 400,
+                    fontStyle: blk.italic ? 'italic' : 'normal',
                     color: blk.color,
                     lineHeight: 1.15,
                   }}
@@ -983,158 +1027,163 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   width: `${obj.width * 100}%`,
                   height: `${obj.height * 100}%`,
                 }}
-                className={`absolute group ${isSelected ? 'ring-2 ring-indigo-500 z-20' : 'z-10'}`}
+                className={`absolute group ${isSelected ? 'ring-2 ring-app-accent z-20' : 'z-10'}`}
               >
-                {obj.kind === 'highlight' && (
-                  <div className="w-full h-full mix-blend-multiply" style={{ backgroundColor: obj.color, opacity: 0.42 }} />
-                )}
+                <div style={uprightStyle(obj.rotation ?? 0, obj.width * dims.width, obj.height * dims.height)}>
+                  {obj.kind === 'highlight' && (
+                    <div className="w-full h-full mix-blend-multiply" style={{ backgroundColor: obj.color, opacity: 0.42 }} />
+                  )}
 
-                {obj.kind === 'underline' && (
-                  <div className="w-full h-full border-b-2" style={{ borderColor: obj.color }} />
-                )}
+                  {obj.kind === 'underline' && (
+                    <div className="w-full h-full border-b-2" style={{ borderColor: obj.color }} />
+                  )}
 
-                {obj.kind === 'strikeout' && (
-                  <div className="w-full h-1/2 border-b-2" style={{ borderColor: obj.color }} />
-                )}
+                  {obj.kind === 'strikeout' && (
+                    <div className="w-full h-1/2 border-b-2" style={{ borderColor: obj.color }} />
+                  )}
 
-                {obj.kind === 'rect' && (
-                  <div
-                    className="w-full h-full"
-                    style={{
-                      border: `${obj.strokeWidth || 2}px solid ${obj.color}`,
-                      backgroundColor: obj.fillColor ? `${obj.fillColor}33` : 'transparent',
-                    }}
-                  />
-                )}
-
-                {obj.kind === 'cloud' && (
-                  <div
-                    className="w-full h-full rounded-xl border-2 border-dashed bg-rose-500/5"
-                    style={{ borderColor: obj.color }}
-                    title="Nube de revisión AEC"
-                  />
-                )}
-
-                {obj.kind === 'ellipse' && (
-                  <div
-                    className="w-full h-full rounded-full"
-                    style={{ border: `${obj.strokeWidth || 2}px solid ${obj.color}` }}
-                  />
-                )}
-
-                {(obj.kind === 'text' || obj.kind === 'callout' || obj.kind === 'sticky-note') && (
-                  <div
-                    className={`w-full h-full p-1 flex items-start gap-1 overflow-hidden ${
-                      obj.kind === 'sticky-note'
-                        ? 'bg-amber-200/95 border border-amber-500 rounded shadow-md text-slate-900'
-                        : obj.kind === 'callout'
-                          ? 'bg-blue-50/95 border-l-4 border-blue-600 shadow text-slate-900'
-                          : 'bg-transparent'
-                    }`}
-                  >
-                    {obj.kind === 'sticky-note' && <MessageSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />}
-                    <textarea
-                      value={obj.text || ''}
-                      onChange={(e) => onUpdateObject(obj.id, { text: e.target.value })}
-                      onMouseDown={(e) => e.stopPropagation()}
+                  {obj.kind === 'rect' && (
+                    <div
+                      className="w-full h-full"
                       style={{
-                        color: obj.kind === 'text' ? obj.color : '#0f172a',
-                        fontSize: `${(obj.fontSize || 12) * zoom * 0.85}px`,
+                        border: `${obj.strokeWidth || 2}px solid ${obj.color}`,
+                        backgroundColor: obj.fillColor ? `${obj.fillColor}33` : 'transparent',
                       }}
-                      className="w-full h-full bg-transparent resize-none focus:outline-none leading-tight font-medium"
                     />
-                  </div>
-                )}
+                  )}
 
-                {obj.kind === 'stamp' && (
-                  <div
-                    style={{ borderColor: obj.color, color: obj.color }}
-                    className="w-full h-full border-[3px] border-double rounded-md flex flex-col items-center justify-center bg-white/80 px-2 select-none shadow-sm -rotate-3"
-                  >
-                    <span className="font-extrabold tracking-widest text-xs sm:text-sm uppercase leading-none">
-                      {obj.stampPreset || 'APROBADO'}
-                    </span>
-                    {obj.includeTimestamp && (
-                      <span className="text-[9px] font-mono mt-0.5">{new Date().toLocaleDateString('es-ES')}</span>
-                    )}
-                  </div>
-                )}
+                  {obj.kind === 'cloud' && (
+                    <div
+                      className="w-full h-full rounded-xl border-dashed"
+                      style={{
+                        borderWidth: obj.strokeWidth || 2,
+                        borderColor: obj.color,
+                        backgroundColor: obj.fillColor ? `${obj.fillColor}33` : 'transparent',
+                      }}
+                    />
+                  )}
 
-                {(obj.kind === 'image' || obj.kind === 'signature') && obj.imageDataUrl && (
-                  <img
-                    src={obj.imageDataUrl}
-                    alt={obj.kind}
-                    className="w-full h-full object-contain pointer-events-none select-none"
-                  />
-                )}
+                  {obj.kind === 'ellipse' && (
+                    <div
+                      className="w-full h-full rounded-full"
+                      style={{ border: `${obj.strokeWidth || 2}px solid ${obj.color}` }}
+                    />
+                  )}
 
-                {obj.kind === 'link' && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (obj.targetPage !== undefined) onJumpToPage(obj.targetPage);
-                      else if (obj.linkUrl) window.open(obj.linkUrl, '_blank', 'noopener,noreferrer');
-                    }}
-                    className="w-full h-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/60 rounded flex items-center justify-center gap-1 text-[10px] text-blue-900 font-semibold px-1"
-                  >
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{obj.text}</span>
-                  </button>
-                )}
-
-                {obj.kind === 'redaction' && (
-                  <div
-                    className={`w-full h-full flex items-center px-1.5 font-mono text-[10px] select-none ${
-                      obj.redactionApplied
-                        ? 'bg-black text-white font-bold'
-                        : 'bg-rose-600/25 border-2 border-rose-600 text-rose-950 font-semibold'
-                    }`}
-                    title={
-                      obj.redactionApplied
-                        ? 'Censura aplicada (se quemará permanentemente al exportar)'
-                        : 'Marcado para censura (pulsa Aplicar Censura Irreversible en Proteger)'
-                    }
-                  >
-                    <span className="truncate">{obj.overlayLabel || '[CENSURADO]'}</span>
-                  </div>
-                )}
-
-                {obj.kind === 'form-field' && (
-                  <div
-                    onMouseDown={(e) => e.stopPropagation()}
-                    className="w-full h-full flex items-center bg-blue-50/90 border border-blue-500/70 rounded-xs px-1"
-                  >
-                    {obj.fieldType === 'checkbox' ? (
-                      <input
-                        type="checkbox"
-                        checked={Boolean(obj.fieldValue)}
-                        onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.checked })}
-                        className="w-full h-full accent-indigo-600 cursor-pointer"
+                  {(obj.kind === 'text' || obj.kind === 'callout' || obj.kind === 'sticky-note') && (
+                    <div
+                      className={`w-full h-full p-1 flex items-start gap-1 overflow-hidden ${
+                        obj.kind === 'sticky-note'
+                          ? 'bg-amber-200/95 border border-amber-500 rounded shadow-md text-slate-900'
+                          : obj.kind === 'callout'
+                            ? 'bg-blue-50/95 border-l-4 border-blue-600 shadow text-slate-900'
+                            : 'bg-transparent'
+                      }`}
+                    >
+                      {obj.kind === 'sticky-note' && <MessageSquare className="w-3.5 h-3.5 text-app-warn shrink-0 mt-0.5" />}
+                      <textarea
+                        value={obj.text || ''}
+                        onChange={(e) => onUpdateObject(obj.id, { text: e.target.value })}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        style={{
+                          color: obj.kind === 'text' ? obj.color : '#0f172a',
+                          fontSize: `${(obj.fontSize || 12) * zoom * 0.85}px`,
+                        }}
+                        className="w-full h-full bg-transparent resize-none focus:outline-none leading-tight font-medium"
                       />
-                    ) : obj.fieldType === 'dropdown' ? (
-                      <select
-                        value={String(obj.fieldValue || '')}
-                        onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.value })}
-                        className="w-full h-full bg-transparent text-slate-900 text-xs focus:outline-none"
-                      >
-                        {(obj.fieldOptions || ['Opción A', 'Opción B']).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        value={String(obj.fieldValue || '')}
-                        placeholder={obj.fieldName}
-                        onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.value })}
-                        className="w-full h-full bg-transparent text-slate-900 text-xs focus:outline-none"
-                      />
-                    )}
-                  </div>
-                )}
+                    </div>
+                  )}
+
+                  {obj.kind === 'stamp' && (
+                    <div
+                      style={{ borderColor: obj.color, color: obj.color }}
+                      className="w-full h-full border-[3px] border-double rounded-md flex flex-col items-center justify-center bg-white/80 px-2 select-none shadow-sm -rotate-3"
+                    >
+                      <span className="font-semibold tracking-widest text-xs sm:text-sm uppercase leading-none">
+                        {obj.stampPreset || 'APROBADO'}
+                      </span>
+                      {obj.includeTimestamp && (
+                        <span className="text-xs font-mono mt-0.5">{new Date().toLocaleDateString('es-ES')}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {(obj.kind === 'image' || obj.kind === 'signature') && obj.imageDataUrl && (
+                    <img
+                      src={obj.imageDataUrl}
+                      alt={obj.kind}
+                      className="w-full h-full object-contain pointer-events-none select-none"
+                    />
+                  )}
+
+                  {obj.kind === 'link' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (obj.targetPage !== undefined) onJumpToPage(obj.targetPage);
+                        else if (obj.linkUrl) window.open(obj.linkUrl, '_blank', 'noopener,noreferrer');
+                      }}
+                      className="w-full h-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/60 rounded flex items-center justify-center gap-1 text-[10px] text-blue-900 font-semibold px-1"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{obj.text}</span>
+                    </button>
+                  )}
+
+                  {obj.kind === 'redaction' && (
+                    <div
+                      className={`w-full h-full flex items-center px-1.5 font-mono text-xs select-none ${
+                        obj.redactionApplied
+                          ? 'bg-black text-white font-semibold'
+                          : 'bg-rose-600/25 border-2 border-rose-600 text-rose-950 font-semibold'
+                      }`}
+                      title={
+                        obj.redactionApplied
+                          ? 'Censura aplicada (se quemará permanentemente al exportar)'
+                          : 'Marcado para censura (pulsa Aplicar Censura Irreversible en Proteger)'
+                      }
+                    >
+                      <span className="truncate">{obj.overlayLabel || '[CENSURADO]'}</span>
+                    </div>
+                  )}
+
+                  {obj.kind === 'form-field' && (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="w-full h-full flex items-center bg-blue-50/90 border border-blue-500/70 rounded-xs px-1"
+                    >
+                      {obj.fieldType === 'checkbox' ? (
+                        <input
+                          type="checkbox"
+                          checked={Boolean(obj.fieldValue)}
+                          onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.checked })}
+                          className="w-full h-full accent-app-accent cursor-pointer"
+                        />
+                      ) : obj.fieldType === 'dropdown' ? (
+                        <select
+                          value={String(obj.fieldValue || '')}
+                          onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.value })}
+                          className="w-full h-full bg-transparent text-slate-900 text-xs focus:outline-none"
+                        >
+                          {(obj.fieldOptions || ['Opción A', 'Opción B']).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={String(obj.fieldValue || '')}
+                          placeholder={obj.fieldName}
+                          onChange={(e) => onUpdateObject(obj.id, { fieldValue: e.target.value })}
+                          className="w-full h-full bg-transparent text-slate-900 text-xs focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Quick Delete Handle when selected */}
                 {isSelected && (
@@ -1142,7 +1191,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     type="button"
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={() => onDeleteObject(obj.id)}
-                    className="absolute -top-3 -right-3 p-1 rounded-full bg-rose-600 text-white shadow hover:bg-rose-500"
+                    className="absolute -top-3 -right-3 p-1 rounded-full bg-app-danger text-white shadow hover:bg-app-dangerhover"
                     title="Eliminar elemento"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -1170,7 +1219,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   ? 'border-rose-600 bg-rose-600/20'
                   : activeTool === 'crop' || activeTool === 'snapshot'
                     ? 'border-amber-500 border-dashed bg-amber-400/15'
-                    : 'border-indigo-500 bg-indigo-500/15'
+                    : 'border-[#0071e3] bg-[#0071e3]/10'
               }`}
             />
           )}
@@ -1190,7 +1239,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             />
             <span
               style={{ backgroundColor: rc.color }}
-              className="ml-2 -mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow whitespace-nowrap"
+              className="ml-2 -mt-1 inline-block px-1.5 py-0.5 rounded text-xs font-semibold text-white shadow whitespace-nowrap"
             >
               {rc.userName}
             </span>
@@ -1203,10 +1252,10 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-12 left-1/2 -translate-x-1/2 w-[94vw] max-w-xl z-50 rounded-2xl bg-app-panel border-2 border-indigo-500 shadow-2xl p-3 space-y-2.5"
+          className="floating fixed bottom-[8.5rem] md:bottom-16 inset-x-0 mx-auto w-[94vw] max-w-xl z-[25] rounded-2xl p-3 space-y-2.5"
         >
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-indigo-600">Editando Texto del PDF (Pág. {pageIndex + 1})</span>
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-app-accent">Editar texto · página {pageIndex + 1}</span>
             <span className="text-app-muted font-mono">{Math.round(activeEditingBlock.fontSizePt)} pt</span>
           </div>
 
@@ -1215,7 +1264,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             autoFocus
             value={activeEditingBlock.isDeleted ? '' : activeEditingBlock.currentText}
             onChange={(e) =>
-              onUpdateNativeBlock(activeEditingBlock.id, {
+              editBlock(activeEditingBlock, {
                 currentText: e.target.value,
                 isModified: true,
                 isDeleted: false,
@@ -1224,7 +1273,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === 'Escape') setEditingBlockId(null);
             }}
-            className="w-full px-3 py-2 rounded-xl bg-app-card border border-app-border text-sm text-app-text focus:outline-none focus:border-indigo-500"
+            className="w-full px-3 py-2 rounded-xl bg-app-card border border-app-border text-sm text-app-text focus:outline-none focus:border-app-accent"
             placeholder="Escribe el nuevo texto..."
           />
 
@@ -1233,11 +1282,11 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onUpdateNativeBlock(activeEditingBlock.id, { bold: !activeEditingBlock.bold, isModified: true })
+                  editBlock(activeEditingBlock, { bold: !activeEditingBlock.bold, isModified: true })
                 }
-                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                className={`px-2.5 py-1 rounded-lg border font-semibold ${
                   activeEditingBlock.bold
-                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    ? 'bg-app-accent text-white border-app-accent'
                     : 'bg-app-card text-app-text border-app-border'
                 }`}
               >
@@ -1246,7 +1295,22 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onUpdateNativeBlock(activeEditingBlock.id, {
+                  editBlock(activeEditingBlock, { italic: !activeEditingBlock.italic, isModified: true })
+                }
+                aria-label="Cursiva"
+                aria-pressed={Boolean(activeEditingBlock.italic)}
+                className={`px-3 py-1 rounded-lg border font-semibold italic font-serif ${
+                  activeEditingBlock.italic
+                    ? 'bg-app-accent text-white border-app-accent'
+                    : 'bg-app-card text-app-text border-app-border'
+                }`}
+              >
+                I
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  editBlock(activeEditingBlock, {
                     fontSizePt: Math.max(5, Math.round((activeEditingBlock.fontSizePt - 1) * 10) / 10),
                     isModified: true,
                   })
@@ -1258,7 +1322,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onUpdateNativeBlock(activeEditingBlock.id, {
+                  editBlock(activeEditingBlock, {
                     fontSizePt: Math.min(36, Math.round((activeEditingBlock.fontSizePt + 1) * 10) / 10),
                     isModified: true,
                   })
@@ -1271,7 +1335,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 type="color"
                 value={activeEditingBlock.color}
                 onChange={(e) =>
-                  onUpdateNativeBlock(activeEditingBlock.id, { color: e.target.value, isModified: true })
+                  editBlock(activeEditingBlock, { color: e.target.value, isModified: true })
                 }
                 className="w-7 h-7 rounded cursor-pointer border border-app-border bg-transparent"
                 title="Color del texto"
@@ -1282,30 +1346,30 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onUpdateNativeBlock(activeEditingBlock.id, {
+                  editBlock(activeEditingBlock, {
                     currentText: activeEditingBlock.originalText,
                     isModified: false,
                     isDeleted: false,
                   })
                 }
-                className="px-2.5 py-1 rounded-lg bg-app-card border border-app-border text-app-sec text-[11px]"
+                className="px-2.5 py-1 rounded-lg bg-app-card border border-app-border text-app-sec text-xs"
               >
                 Restaurar
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  onUpdateNativeBlock(activeEditingBlock.id, { isDeleted: true, isModified: true });
+                  editBlock(activeEditingBlock, { isDeleted: true, isModified: true });
                   setEditingBlockId(null);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-600 font-semibold text-[11px]"
+                className="px-2.5 py-1 rounded-lg bg-app-dangersoft text-app-danger font-semibold text-xs"
               >
                 Borrar
               </button>
               <button
                 type="button"
                 onClick={() => setEditingBlockId(null)}
-                className="px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                className="px-3.5 py-1 rounded-lg bg-app-accent hover:bg-app-accenthover text-white font-semibold"
               >
                 Listo
               </button>

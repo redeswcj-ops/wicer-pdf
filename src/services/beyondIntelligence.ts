@@ -1,4 +1,4 @@
-import { AiConfig, DocumentTab } from '../types/pdf';
+import { DocumentTab } from '../types/pdf';
 import { scanDocumentForPii } from './securityAndPii';
 
 export interface RiskFinding {
@@ -18,7 +18,7 @@ export interface LocalDocumentInsights {
   piiCount: number;
 }
 
-export function analyzeDocumentLocally(tab: DocumentTab): LocalDocumentInsights {
+export function analyzeDocumentLocally(tab: Pick<DocumentTab, 'nativeTextBlocks'>): LocalDocumentInsights {
   const activeBlocks = tab.nativeTextBlocks.filter((b) => !b.isDeleted && b.currentText.trim());
   const fullText = activeBlocks.map((b) => b.currentText).join(' ');
   const words = fullText.split(/\s+/).filter(Boolean);
@@ -123,110 +123,13 @@ export function analyzeDocumentLocally(tab: DocumentTab): LocalDocumentInsights 
   };
 }
 
-export async function queryDocumentAssistant(
+/** Responde buscando en el texto del documento, sin conexión ni servicios externos. */
+export function queryDocumentAssistant(
   question: string,
-  tab: DocumentTab,
-  aiConfig: AiConfig
-): Promise<{ answer: string; citations: number[] }> {
+  tab: DocumentTab
+): { answer: string; citations: number[] } {
   const activeBlocks = tab.nativeTextBlocks.filter((b) => !b.isDeleted && b.currentText.trim());
 
-  // Build page-indexed context
-  const pagesText: string[] = [];
-  for (let p = 0; p < tab.pageCount; p++) {
-    const pText = activeBlocks
-      .filter((b) => b.pageIndex === p)
-      .map((b) => b.currentText)
-      .join('\n');
-    pagesText.push(`[PÁGINA ${p + 1}]\n${pText}`);
-  }
-  const fullIndexedContext = pagesText.join('\n\n').slice(0, 18000);
-
-  // External BYOM Provider support (Ollama, Gemini, OpenAI-compatible)
-  if (aiConfig.provider !== 'local-heuristic') {
-    try {
-      const systemPrompt =
-        'Eres el asistente experto de WICER PDF. Responde en español de forma clara y concisa basándote en el documento PDF adjunto. Incluye siempre referencias como [Pág. X] cuando cites datos.';
-
-      if (aiConfig.provider === 'ollama') {
-        const endpoint = aiConfig.endpoint || 'http://localhost:11434/api/chat';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: aiConfig.model || 'llama3.2',
-            stream: false,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: `DOCUMENTO:\n${fullIndexedContext}\n\nPREGUNTA: ${question}` },
-            ],
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status} desde Ollama local`);
-        const data = await res.json();
-        const content: string = data?.message?.content || 'Sin respuesta del modelo local.';
-        return { answer: content, citations: extractPageCitations(content, tab.pageCount) };
-      }
-
-      if (aiConfig.provider === 'gemini') {
-        if (!aiConfig.apiKey.trim()) throw new Error('Introduce tu API Key de Gemini en Ajustes BYOM.');
-        const model = aiConfig.model || 'gemini-2.5-flash';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-          aiConfig.apiKey.trim()
-        )}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `${systemPrompt}\n\nDOCUMENTO:\n${fullIndexedContext}\n\nPREGUNTA: ${question}`,
-                  },
-                ],
-              },
-            ],
-          }),
-        });
-        if (!res.ok) throw new Error(`Error Gemini API (${res.status})`);
-        const data = await res.json();
-        const content: string =
-          data?.candidates?.[0]?.content?.parts?.[0]?.text || 'No se recibió respuesta de Gemini.';
-        return { answer: content, citations: extractPageCitations(content, tab.pageCount) };
-      }
-
-      if (aiConfig.provider === 'openai') {
-        if (!aiConfig.apiKey.trim()) throw new Error('Introduce tu API Key en Ajustes BYOM.');
-        const endpoint = aiConfig.endpoint || 'https://api.openai.com/v1/chat/completions';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${aiConfig.apiKey.trim()}`,
-          },
-          body: JSON.stringify({
-            model: aiConfig.model || 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: `DOCUMENTO:\n${fullIndexedContext}\n\nPREGUNTA: ${question}` },
-            ],
-          }),
-        });
-        if (!res.ok) throw new Error(`Error API OpenAI-compatible (${res.status})`);
-        const data = await res.json();
-        const content: string = data?.choices?.[0]?.message?.content || 'Sin respuesta.';
-        return { answer: content, citations: extractPageCitations(content, tab.pageCount) };
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return {
-        answer: `No se pudo conectar al proveedor BYOM (${msg}). Puedes volver al Motor Analítico Local 100% Offline en el selector superior.`,
-        citations: [],
-      };
-    }
-  }
-
-  // 100% Offline Local Retrieval & Synthesis Engine
   const qLower = question
     .toLowerCase()
     .normalize('NFD')
@@ -266,14 +169,14 @@ export async function queryDocumentAssistant(
   if (/(pii|datos personales|sensibles|rgpd|nif|iban|privacidad)/.test(qLower)) {
     const pii = scanDocumentForPii(activeBlocks, ['NIF/DNI', 'IBAN', 'TARJETA', 'EMAIL', 'TELEFONO']);
     if (pii.length === 0) {
-      return { answer: 'No se detectaron identificadores PII expuestos en el documento.', citations: [] };
+      return { answer: 'No he encontrado datos personales en el documento.', citations: [] };
     }
     const summary = pii
       .slice(0, 8)
       .map((d) => `• ${d.category}: ${d.matchedValue} [Pág. ${d.pageIndex + 1}]`)
       .join('\n');
     return {
-      answer: `Se han detectado ${pii.length} datos sensibles (PII) expuestos:\n\n${summary}\n\nConsejo: Pulsa "Auto-Censura PII" en la pestaña Proteger para anonimizarlos permanentemente.`,
+      answer: `Se han detectado ${pii.length} datos personales:\n\n${summary}\n\nPara eliminarlos, abre la pestaña Seguridad y pulsa «Marcar todos».`,
       citations: [...new Set(pii.map((d) => d.pageIndex + 1))],
     };
   }
@@ -302,7 +205,7 @@ export async function queryDocumentAssistant(
   if (matches.length === 0) {
     return {
       answer:
-        'No encontré pasajes exactos con esos términos. Prueba a preguntar por el "resumen ejecutivo", "auditoría de riesgos", "datos sensibles PII", "importes" o palabras clave del documento.',
+        'No encontré pasajes exactos con esos términos. Prueba a preguntar por el "resumen ejecutivo", "auditoría de riesgos", "datos personales", "importes" o palabras clave del documento.',
       citations: [],
     };
   }
@@ -313,17 +216,6 @@ export async function queryDocumentAssistant(
     answer: `Pasajes relevantes encontrados en el documento:\n\n${lines.join('\n')}`,
     citations,
   };
-}
-
-function extractPageCitations(text: string, maxPage: number): number[] {
-  const found = new Set<number>();
-  const regex = /\[?P[áa]g(?:ina)?\.?\s*(\d+)\]?/gi;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(text)) !== null) {
-    const num = parseInt(m[1], 10);
-    if (num >= 1 && num <= maxPage) found.add(num);
-  }
-  return [...found];
 }
 
 // =========================================================================
@@ -338,7 +230,9 @@ export interface MindMapNode {
   children: MindMapNode[];
 }
 
-export function buildDocumentMindMap(tab: DocumentTab): MindMapNode {
+export function buildDocumentMindMap(
+  tab: Pick<DocumentTab, 'name' | 'metadata' | 'pageCount' | 'nativeTextBlocks' | 'bookmarks' | 'extractedTables'>
+): MindMapNode {
   const insights = analyzeDocumentLocally(tab);
   const rootTitle = (tab.metadata.title || tab.name).replace(/\.pdf$/i, '').slice(0, 42);
 
@@ -439,7 +333,6 @@ export function extractSpeedReaderStream(tab: DocumentTab): Array<{ word: string
 export interface MacroPipelineDef {
   id: string;
   name: string;
-  badge: string;
   description: string;
   steps: string[];
 }
@@ -447,39 +340,35 @@ export interface MacroPipelineDef {
 export const MACRO_PIPELINES: MacroPipelineDef[] = [
   {
     id: 'gdpr-shield',
-    name: 'Blindaje Integral RGPD / Zero-Leak',
-    badge: 'Seguridad & Privacidad',
+    name: 'Anonimizar',
     description:
-      'Detecta automáticamente todos los datos personales (NIF, IBAN, Tarjetas, Emails, Teléfonos), aplica censura irreversible, estampa marca de agua y purga metadatos.',
+      'Censura los datos personales detectados, añade una marca de agua y borra los datos internos del archivo.',
     steps: [
-      'Escaneo heurístico profundo de PII en todas las páginas',
-      'Marcado y aplicación de censura negra permanente con etiqueta [RGPD]',
-      'Activación de marca de agua diagonal "COPIA ANONIMIZADA RGPD"',
-      'Sanitización de metadatos de autor y software productor',
+      'Busca NIF, IBAN, tarjetas, correos y teléfonos',
+      'Los censura de forma definitiva',
+      'Añade la marca «COPIA ANONIMIZADA RGPD»',
+      'Borra autor y programa de origen',
     ],
   },
   {
     id: 'legal-court-bundle',
-    name: 'Dossier Judicial & Foliado Bates + Hash',
-    badge: 'Legal & Compliance',
+    name: 'Expediente numerado',
     description:
-      'Prepara el documento para presentación jurídica oficial con foliado Bates correlativo, pie de página fechado y sello criptográfico ECDSA P-256 + SHA-256.',
+      'Numera todas las páginas y añade un pie con el número de folio.',
     steps: [
-      'Activación de Numeración Legal Bates (EXP-2026-000001...)',
-      'Inserción de encabezado y pie oficial con paginación {page}/{total}',
-      'Generación de Sello Criptográfico de Integridad SHA-256 + ECDSA',
+      'Numera las páginas (EXP-2026-000001…)',
+      'Añade un pie con el número de folio y la fecha',
     ],
   },
   {
     id: 'executive-approval',
-    name: 'Cierre Ejecutivo y Sello de Aprobación',
-    badge: 'Corporativo',
+    name: 'Aprobar',
     description:
-      'Estampa sello dinámico "APROBADO" con fecha en la portada, configura pie corporativo confidencial y deja el expediente listo para distribución.',
+      'Sella la primera página como aprobada y añade un pie confidencial.',
     steps: [
-      'Inserción de sello vectorial dinámico "APROBADO" con marca temporal en Pág. 1',
-      'Pie de página corporativo "CONFIDENCIAL - DISTRIBUCIÓN CONTROLADA"',
-      'Actualización automática del registro de auditoría',
+      'Pone el sello «APROBADO» con fecha en la página 1',
+      'Añade el pie «CONFIDENCIAL - DISTRIBUCIÓN CONTROLADA»',
+      'Lo anota en el historial',
     ],
   },
 ];

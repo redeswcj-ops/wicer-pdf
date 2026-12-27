@@ -1,6 +1,26 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  PDFArray,
+  PDFCheckBox,
+  PDFDict,
+  PDFDocument,
+  PDFDropdown,
+  PDFFont,
+  PDFHexString,
+  PDFName,
+  PDFNull,
+  PDFPage,
+  PDFString,
+  PDFTextField,
+  StandardFonts,
+  concatTransformationMatrix,
+  degrees,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from 'pdf-lib';
 import {
   BatesConfig,
   BookmarkItem,
@@ -11,8 +31,21 @@ import {
   PdfMetadataInfo,
   PdfOverlayObject,
   WatermarkConfig,
+  QuarterTurn,
 } from '../types/pdf';
-import { sanitizeWinAnsi } from './demoPdfGenerator';
+import { sanitizeWinAnsi } from './winAnsi';
+import { NormRect, rotateRect } from './pageOps';
+import {
+  Matrix,
+  applyMatrix,
+  multiply,
+  pageGeometry,
+  pinInheritedAttributes,
+  saveCompact,
+} from './pdfGeometry';
+import { REDACTED, appliedRedactions, redactedTextMatcher } from './redaction';
+import { removeTextInRegions, stripStructureText } from './textRemoval';
+import { TextLook, readTextLooks } from './textStyle';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -135,12 +168,15 @@ export async function renderPdfPageToDataUrl(
   return canvas.toDataURL(format, 0.92);
 }
 
+/** Lee el texto de las páginas `from` (incluida) a `to` (excluida); sin límites, el documento entero. */
 export async function extractAllNativeTextBlocks(
-  pdfProxy: pdfjsLib.PDFDocumentProxy
+  pdfProxy: pdfjsLib.PDFDocumentProxy,
+  from = 0,
+  to = pdfProxy.numPages
 ): Promise<NativeTextBlock[]> {
   const allBlocks: NativeTextBlock[] = [];
 
-  for (let p = 0; p < pdfProxy.numPages; p++) {
+  for (let p = from; p < Math.min(to, pdfProxy.numPages); p++) {
     const page = await pdfProxy.getPage(p + 1);
     const viewport = page.getViewport({ scale: 1 });
     const content = await page.getTextContent();
@@ -152,75 +188,106 @@ export async function extractAllNativeTextBlocks(
       w: number;
       h: number;
       fontSize: number;
-      fontName: string;
+      baseline: number;
+      look: TextLook;
+      /** Letras escritas con ese aspecto: en una línea mixta manda el más usado. */
+      weight: number;
     }
 
-    const rawChunks: RawChunk[] = [];
-    for (const item of content.items) {
-      if (!('str' in item) || !item.str.trim()) continue;
-      const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-      const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 10);
-      const x = tx[4];
-      const yBaseline = tx[5];
-      const yTop = yBaseline - fontHeight * 0.85;
-      const w = Math.max(8, item.width * viewport.scale || item.str.length * fontHeight * 0.52);
+    const written = content.items.filter(
+      (item): item is TextItem => 'str' in item && item.str.trim().length > 0
+    );
+    // Las páginas escaneadas no tienen texto: leer sus instrucciones sería trabajo perdido.
+    if (written.length === 0) continue;
+    const lookOf = await readTextLooks(page, new Set(written.map((item) => item.fontName)));
 
-      rawChunks.push({
+    // Cada orientación se agrupa en su propio marco, donde el texto va de izquierda a derecha.
+    const byTurn = new Map<QuarterTurn, RawChunk[]>();
+    const { width: vw, height: vh } = viewport;
+    for (const item of written) {
+      const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+      const quarter = Math.round(Math.atan2(tx[1], tx[0]) / (Math.PI / 2));
+      const turn = ((((quarter % 4) + 4) % 4) * 90) as QuarterTurn;
+      const [x, yBaseline] =
+        turn === 90
+          ? [tx[5], vw - tx[4]]
+          : turn === 180
+            ? [vw - tx[4], vh - tx[5]]
+            : turn === 270
+              ? [vh - tx[5], tx[4]]
+              : [tx[4], tx[5]];
+      const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 10);
+      const chunk: RawChunk = {
         str: item.str,
         x,
-        yTop,
-        w,
+        yTop: yBaseline - fontHeight * 0.85,
+        w: Math.max(8, item.width * viewport.scale || item.str.length * fontHeight * 0.52),
         h: fontHeight * 1.15,
         fontSize: Math.round(fontHeight * 10) / 10,
-        fontName: item.fontName || '',
-      });
+        baseline: yBaseline,
+        look: lookOf(item.fontName, item.transform[4], item.transform[5]),
+        weight: item.str.trim().length,
+      };
+      byTurn.set(turn, [...(byTurn.get(turn) ?? []), chunk]);
     }
 
-    // Sort top-to-bottom, then left-to-right
-    rawChunks.sort((a, b) => (Math.abs(a.yTop - b.yTop) > 3 ? a.yTop - b.yTop : a.x - b.x));
+    let idx = 0;
+    for (const [turn, rawChunks] of [...byTurn].sort((a, b) => a[0] - b[0])) {
+      const [lw, lh] = turn % 180 === 0 ? [vw, vh] : [vh, vw];
+      // Sort top-to-bottom, then left-to-right
+      rawChunks.sort((a, b) => (Math.abs(a.yTop - b.yTop) > 3 ? a.yTop - b.yTop : a.x - b.x));
 
-    // Merge adjacent words on same line UNLESS there is a wide column gap (> 22pt)
-    const merged: RawChunk[] = [];
-    for (const chunk of rawChunks) {
-      const prev = merged[merged.length - 1];
-      if (
-        prev &&
-        Math.abs(prev.yTop - chunk.yTop) <= 3.5 &&
-        chunk.x - (prev.x + prev.w) < 20 &&
-        chunk.x >= prev.x
-      ) {
-        const gap = chunk.x - (prev.x + prev.w);
-        const needsSpace = gap > 1.5 && !prev.str.endsWith(' ') && !chunk.str.startsWith(' ');
-        prev.str = `${prev.str}${needsSpace ? ' ' : ''}${chunk.str}`;
-        prev.w = Math.max(prev.w, chunk.x + chunk.w - prev.x);
-        prev.h = Math.max(prev.h, chunk.h);
-      } else {
-        merged.push({ ...chunk });
+      // Merge adjacent words on same line UNLESS there is a wide column gap (> 22pt)
+      const merged: RawChunk[] = [];
+      for (const chunk of rawChunks) {
+        const prev = merged[merged.length - 1];
+        if (
+          prev &&
+          Math.abs(prev.yTop - chunk.yTop) <= 3.5 &&
+          chunk.x - (prev.x + prev.w) < 20 &&
+          chunk.x >= prev.x
+        ) {
+          const gap = chunk.x - (prev.x + prev.w);
+          const needsSpace = gap > 1.5 && !prev.str.endsWith(' ') && !chunk.str.startsWith(' ');
+          prev.str = `${prev.str}${needsSpace ? ' ' : ''}${chunk.str}`;
+          prev.w = Math.max(prev.w, chunk.x + chunk.w - prev.x);
+          prev.h = Math.max(prev.h, chunk.h);
+          if (chunk.weight > prev.weight) {
+            prev.look = chunk.look;
+            prev.fontSize = chunk.fontSize;
+            prev.baseline = chunk.baseline;
+            prev.weight = chunk.weight;
+          }
+        } else {
+          merged.push({ ...chunk });
+        }
       }
-    }
 
-    merged.forEach((m, idx) => {
-      const lowerFont = m.fontName.toLowerCase();
-      const isBold = lowerFont.includes('bold') || m.fontSize >= 12.2 || /^[0-9]+\.\s+[A-ZÁÉÍÓÚÑ\s]{4,}/.test(m.str);
-      const isMono = lowerFont.includes('courier') || lowerFont.includes('mono');
-      allBlocks.push({
-        id: `ntb-p${p}-${idx}`,
-        pageIndex: p,
-        originalText: m.str,
-        currentText: m.str,
-        x: Math.max(0, Math.min(0.98, m.x / viewport.width)),
-        y: Math.max(0, Math.min(0.98, m.yTop / viewport.height)),
-        width: Math.min(1 - m.x / viewport.width, Math.max(0.03, m.w / viewport.width)),
-        height: Math.min(0.25, Math.max(0.014, m.h / viewport.height)),
-        fontSizePt: m.fontSize,
-        fontFamily: isMono ? 'mono' : 'sans',
-        color: '#1e293b',
-        bold: isBold,
-        italic: lowerFont.includes('italic') || lowerFont.includes('oblique'),
-        isModified: false,
-        isDeleted: false,
+      merged.forEach((m) => {
+        const height = Math.min(0.25, Math.max(0.014, m.h / lh));
+        allBlocks.push({
+          id: `ntb-p${p}-${idx++}`,
+          pageIndex: p,
+          originalText: m.str,
+          currentText: m.str,
+          ...rotateRect(
+            {
+              x: Math.max(0, Math.min(0.98, m.x / lw)),
+              y: Math.max(0, Math.min(0.98, m.yTop / lh)),
+              width: Math.min(1 - m.x / lw, Math.max(0.03, m.w / lw)),
+              height,
+            },
+            turn
+          ),
+          ...(turn ? { rotation: turn } : {}),
+          fontSizePt: m.fontSize,
+          ...m.look,
+          baseline: Math.max(0.4, Math.min(1, (m.baseline - m.yTop) / (height * lh))),
+          isModified: false,
+          isDeleted: false,
+        });
       });
-    });
+    }
   }
 
   return allBlocks;
@@ -334,6 +401,7 @@ export function detectTablesFromBlocks(blocks: NativeTextBlock[], pageCount: num
             title: `Tabla Página ${p + 1} (#${tableIdx - 1})`,
             headers: normalizedGrid[0],
             rows: normalizedGrid.slice(1),
+            blockIds: currentRun.flat().map((b) => b.id),
           });
         }
       }
@@ -396,78 +464,94 @@ export async function rotatePdfPages(
   pageIndices: number[],
   deltaDegrees: 90 | -90 | 180
 ): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(pdfBytes);
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
   for (const idx of pageIndices) {
     const page = doc.getPage(idx);
-    if (page) {
-      const current = page.getRotation().angle;
-      const next = (((current + deltaDegrees) % 360) + 360) % 360;
-      page.setRotation(degrees(next));
-    }
+    page.setRotation(degrees((((page.getRotation().angle + deltaDegrees) % 360) + 360) % 360));
   }
-  return await doc.save();
+  return saveCompact(doc);
 }
 
 export async function deletePdfPages(pdfBytes: Uint8Array, indicesToDelete: number[]): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(pdfBytes);
-  if (indicesToDelete.length >= doc.getPageCount()) {
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  const sortedDesc = [...new Set(indicesToDelete)].sort((a, b) => b - a);
+  if (sortedDesc.length >= doc.getPageCount()) {
     throw new Error('El documento debe conservar al menos una página.');
   }
-  const sortedDesc = [...new Set(indicesToDelete)].sort((a, b) => b - a);
   for (const idx of sortedDesc) {
+    const { ref } = doc.getPage(idx);
     doc.removePage(idx);
+    // Índices y enlaces pueden seguir apuntando a la página: se vacía para que no quede dentro del archivo.
+    doc.context.assign(ref, PDFNull);
   }
-  return await doc.save();
+  return saveCompact(doc);
 }
 
 export async function reorderPdfPages(pdfBytes: Uint8Array, newOrder: number[]): Promise<Uint8Array> {
-  const srcDoc = await PDFDocument.load(pdfBytes);
-  const outDoc = await PDFDocument.create();
-  const copied = await outDoc.copyPages(srcDoc, newOrder);
-  copied.forEach((p) => outDoc.addPage(p));
-  return await outDoc.save();
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  const pages = doc.getPages();
+  if (newOrder.length !== pages.length || new Set(newOrder).size !== pages.length) {
+    throw new Error('El nuevo orden de páginas no es válido.');
+  }
+  // Se mueven en el mismo documento para no perder formularios, índice ni metadatos.
+  pages.forEach(pinInheritedAttributes);
+  const ordered = newOrder.map((i) => pages[i]);
+  for (let i = pages.length - 1; i >= 0; i--) doc.removePage(i);
+  ordered.forEach((p) => doc.addPage(p));
+  return saveCompact(doc);
 }
 
 export async function insertBlankPdfPage(pdfBytes: Uint8Array, insertAtIndex: number): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(pdfBytes);
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
   const refPage = doc.getPage(Math.max(0, Math.min(doc.getPageCount() - 1, insertAtIndex - 1)));
-  const { width, height } = refPage ? refPage.getSize() : { width: 595.28, height: 841.89 };
-  doc.insertPage(Math.max(0, Math.min(doc.getPageCount(), insertAtIndex)), [width, height]);
-  return await doc.save();
+  const { pw, ph } = pageGeometry(refPage);
+  doc.insertPage(Math.max(0, Math.min(doc.getPageCount(), insertAtIndex)), [pw, ph]);
+  return saveCompact(doc);
 }
 
 export async function mergePdfs(baseBytes: Uint8Array, extraBytes: Uint8Array, insertAt?: number): Promise<Uint8Array> {
-  const baseDoc = await PDFDocument.load(baseBytes);
-  const extraDoc = await PDFDocument.load(extraBytes);
+  const baseDoc = await PDFDocument.load(baseBytes, { updateMetadata: false });
+  const extraDoc = await PDFDocument.load(extraBytes, { updateMetadata: false });
   const copied = await baseDoc.copyPages(extraDoc, extraDoc.getPageIndices());
   const targetIdx = insertAt !== undefined ? Math.min(baseDoc.getPageCount(), Math.max(0, insertAt)) : baseDoc.getPageCount();
   copied.forEach((p, i) => baseDoc.insertPage(targetIdx + i, p));
-  return await baseDoc.save();
+  return saveCompact(baseDoc);
 }
 
 export async function extractPdfPages(pdfBytes: Uint8Array, pageIndices: number[]): Promise<Uint8Array> {
-  const srcDoc = await PDFDocument.load(pdfBytes);
+  const srcDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+  // Los enlaces entre páginas arrastrarían consigo páginas que no se han pedido.
+  const wanted = new Set(pageIndices);
+  srcDoc.getPages().forEach((p, i) => {
+    if (!wanted.has(i)) for (const k of ['Contents', 'Resources', 'Annots']) p.node.delete(PDFName.of(k));
+  });
   const outDoc = await PDFDocument.create();
   const copied = await outDoc.copyPages(srcDoc, pageIndices);
   copied.forEach((p) => outDoc.addPage(p));
-  return await outDoc.save();
+  return saveCompact(outDoc);
 }
 
+/** Recorta y devuelve también el rectángulo realmente aplicado (mínimo 50 pt, dentro de la página). */
 export async function cropPdfPageNormalized(
   pdfBytes: Uint8Array,
   pageIndex: number,
-  rect: { x: number; y: number; width: number; height: number }
-): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(pdfBytes);
+  rect: NormRect
+): Promise<{ bytes: Uint8Array; rect: NormRect }> {
+  const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
   const page = doc.getPage(pageIndex);
-  const { width, height } = page.getSize();
-  const cropX = rect.x * width;
-  const cropW = Math.max(50, rect.width * width);
-  const cropH = Math.max(50, rect.height * height);
-  const cropY = height - (rect.y + rect.height) * height;
-  page.setCropBox(cropX, Math.max(0, cropY), cropW, cropH);
-  page.setMediaBox(cropX, Math.max(0, cropY), cropW, cropH);
-  return await doc.save();
+  const { pw, ph, toUser } = pageGeometry(page);
+  const fit = (start: number, size: number, total: number) => {
+    const s = Math.min(1, Math.max(size, 50 / total));
+    return [Math.max(0, Math.min(start, 1 - s)), s];
+  };
+  const [x, width] = fit(rect.x, rect.width, pw);
+  const [y, height] = fit(rect.y, rect.height, ph);
+  const [ax, ay] = applyMatrix(toUser, x * pw, (1 - y - height) * ph);
+  const [bx, by] = applyMatrix(toUser, (x + width) * pw, (1 - y) * ph);
+  const box = [Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)] as const;
+  page.setCropBox(...box);
+  page.setMediaBox(...box);
+  return { bytes: await saveCompact(doc), rect: { x, y, width, height } };
 }
 
 // =========================================================================
@@ -477,391 +561,635 @@ export async function cropPdfPageNormalized(
 export interface CompileOptions {
   flattenForms?: boolean;
   sanitizeMetadata?: boolean;
-  burnPermanentRedactions?: boolean;
+  /** Páginas que se convierten en imagen para eliminar un original que no se puede borrar. */
+  rasterizePages?: number[];
 }
 
-export async function compileFinalPdfBytes(
-  tab: DocumentTab,
-  options: CompileOptions = {}
-): Promise<Uint8Array> {
-  let workingBytes = tab.pdfBytes.slice();
+export interface CompileResult {
+  bytes: Uint8Array;
+  /** Páginas en las que parte del contenido sustituido sigue dentro del archivo. */
+  unresolvedPages: number[];
+}
 
-  // Step 1: If permanent redactions exist and burnPermanentRedactions is enabled,
-  // rasterize affected pages cleanly without underlying hidden text!
-  const appliedRedactions = tab.objects.filter(
-    (o) => o.kind === 'redaction' && o.redactionApplied && o.visible !== false
-  );
+interface Frame {
+  /** Espacio local (contenido derecho, origen abajo-izquierda) → espacio visible de la página. */
+  matrix: Matrix;
+  w: number;
+  h: number;
+}
 
-  if (options.burnPermanentRedactions && appliedRedactions.length > 0) {
-    const redactedPages = new Set(appliedRedactions.map((r) => r.pageIndex));
-    const proxy = await loadPdfProxy(workingBytes);
-    const srcDoc = await PDFDocument.load(workingBytes);
-    const cleanDoc = await PDFDocument.create();
+/** Marco derecho de una caja: el contenido girado se dibuja como si no lo estuviera. */
+function boxFrame(box: NormRect, turn: number, pw: number, ph: number): Frame {
+  const x = box.x * pw;
+  const w = box.width * pw;
+  const h = box.height * ph;
+  const y = ph - (box.y + box.height) * ph;
+  if (turn === 90) return { matrix: [0, -1, 1, 0, x, y + h], w: h, h: w };
+  if (turn === 180) return { matrix: [-1, 0, 0, -1, x + w, y + h], w, h };
+  if (turn === 270) return { matrix: [0, 1, -1, 0, x + w, y], w: h, h: w };
+  return { matrix: [1, 0, 0, 1, x, y], w, h };
+}
 
-    for (let p = 0; p < srcDoc.getPageCount(); p++) {
-      if (!redactedPages.has(p)) {
-        const [copied] = await cleanDoc.copyPages(srcDoc, [p]);
-        cleanDoc.addPage(copied);
-      } else {
-        // Rasterize page at high resolution (2.2x) and burn black redaction blocks directly onto pixels
-        const pdfJsPage = await proxy.getPage(p + 1);
-        const origVp = pdfJsPage.getViewport({ scale: 1 });
-        const hiVp = pdfJsPage.getViewport({ scale: 2.2 });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.floor(hiVp.width);
-        canvas.height = Math.floor(hiVp.height);
-        const ctx = canvas.getContext('2d')!;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await pdfJsPage.render({ canvasContext: ctx, viewport: hiVp }).promise;
+async function drawInFrame(page: PDFPage, m: Matrix, draw: () => void | Promise<void>) {
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m));
+  await draw();
+  page.pushOperators(popGraphicsState());
+}
 
-        // Also paint any native text edits on this page before burning redactions
-        const pageNativeEdits = tab.nativeTextBlocks.filter(
-          (b) => b.pageIndex === p && (b.isModified || b.isDeleted)
-        );
-        for (const edit of pageNativeEdits) {
-          ctx.fillStyle = edit.bgColor || '#ffffff';
-          ctx.fillRect(
-            edit.x * canvas.width - 2,
-            edit.y * canvas.height - 2,
-            edit.width * canvas.width + 4,
-            edit.height * canvas.height + 4
-          );
-          if (!edit.isDeleted && edit.currentText.trim()) {
-            ctx.fillStyle = edit.color || '#111827';
-            ctx.font = `${edit.bold ? 'bold ' : ''}${Math.round(edit.fontSizePt * 2.2)}px sans-serif`;
-            ctx.fillText(edit.currentText, edit.x * canvas.width, (edit.y + edit.height * 0.8) * canvas.height);
-          }
-        }
+const overlaps = (a: NormRect, b: NormRect) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-        // Burn permanent opaque redaction rectangles over the raster pixels
-        for (const red of appliedRedactions.filter((r) => r.pageIndex === p)) {
-          const rx = red.x * canvas.width;
-          const ry = red.y * canvas.height;
-          const rw = red.width * canvas.width;
-          const rh = red.height * canvas.height;
-          ctx.fillStyle = '#000000';
-          ctx.fillRect(rx, ry, rw, rh);
-          if (red.overlayLabel) {
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${Math.max(11, Math.min(20, Math.floor(rh * 0.55)))}px monospace`;
-            ctx.fillText(red.overlayLabel, rx + 6, ry + rh * 0.72);
-          }
-        }
+/** Texto de cada página sin espacios, para comprobar qué ha quedado dentro del archivo. */
+async function squashedPageText(proxy: pdfjsLib.PDFDocumentProxy, pageIndex: number): Promise<string> {
+  const content = await (await proxy.getPage(pageIndex + 1)).getTextContent();
+  return content.items.map((i) => ('str' in i ? i.str : '')).join('').replace(/\s+/g, '');
+}
 
-        const pngDataUrl = canvas.toDataURL('image/png');
-        const pngImage = await cleanDoc.embedPng(pngDataUrl);
-        const newPage = cleanDoc.addPage([origVp.width, origVp.height]);
-        newPage.drawImage(pngImage, {
-          x: 0,
-          y: 0,
-          width: origVp.width,
-          height: origVp.height,
-        });
-      }
-    }
-    workingBytes = new Uint8Array(await cleanDoc.save());
+/**
+ * Elimina el texto original de los bloques editados y devuelve las páginas donde no se ha
+ * podido: texto dentro de una imagen, dibujado como trazos o con una codificación desconocida.
+ */
+async function removeReplacedText(pdfDoc: PDFDocument, tab: DocumentTab): Promise<Set<number>> {
+  const byPage = new Map<number, NativeTextBlock[]>();
+  for (const b of tab.nativeTextBlocks) {
+    if (!b.isModified && !b.isDeleted) continue;
+    byPage.set(b.pageIndex, [...(byPage.get(b.pageIndex) ?? []), b]);
   }
-
-  // Step 2: Load PDFDocument with pdf-lib and draw native edits, overlays, forms, watermarks, Bates & Seal
-  const pdfDoc = await PDFDocument.load(workingBytes);
-  const fontSans = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontSansBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const fontSerif = await pdfDoc.embedFont(StandardFonts.TimesRoman);
-  const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
-  const fontSignature = await pdfDoc.embedFont(StandardFonts.TimesRomanItalic);
-
-  const redactedSet =
-    options.burnPermanentRedactions
-      ? new Set(appliedRedactions.map((r) => r.pageIndex))
-      : new Set<number>();
+  if (byPage.size === 0) return new Set();
 
   const pages = pdfDoc.getPages();
-  const totalPages = pages.length;
-
-  // Apply Native Text Block edits (skip pages already rasterized above)
-  for (const blk of tab.nativeTextBlocks) {
-    if ((!blk.isModified && !blk.isDeleted) || redactedSet.has(blk.pageIndex)) continue;
-    const page = pages[blk.pageIndex];
-    if (!page) continue;
-    const { width: pw, height: ph } = page.getSize();
-
-    const pdfX = blk.x * pw;
-    const boxW = Math.max(blk.width * pw, blk.currentText.length * blk.fontSizePt * 0.45);
-    const boxH = blk.height * ph;
-    const pdfY = ph - (blk.y + blk.height) * ph;
-
-    // Match original background color (white or tinted/gray table cell)
-    const bgRgb = hexToRgbNormalized(blk.bgColor || '#ffffff');
-    page.drawRectangle({
-      x: Math.max(0, pdfX - 1),
-      y: Math.max(0, pdfY - 1),
-      width: blk.width * pw + 2,
-      height: boxH + 2,
-      color: rgb(bgRgb.r, bgRgb.g, bgRgb.b),
+  const unresolved = new Set<number>();
+  const squash = (s: string) => s.replace(/\s+/g, '');
+  for (const [p, blocks] of byPage) {
+    if (!pages[p]) continue;
+    const results = removeTextInRegions(pdfDoc, pages[p], blocks);
+    results.forEach((r, i) => {
+      const expected = squash(blocks[i].originalText).length;
+      const stillInImage = r.overImage && (r.removed === 0 || r.removedInvisible);
+      if (stillInImage || r.removed < expected * 0.5) unresolved.add(p);
     });
+  }
+  stripStructureText(pdfDoc);
 
-    if (!blk.isDeleted && blk.currentText.trim()) {
-      const c = hexToRgbNormalized(blk.color || '#111827');
-      const chosenFont =
-        blk.fontFamily === 'mono'
-          ? fontMono
-          : blk.fontFamily === 'serif'
-            ? fontSerif
-            : blk.bold
-              ? fontSansBold
-              : fontSans;
-      page.drawText(sanitizeWinAnsi(blk.currentText), {
-        x: pdfX,
-        y: pdfY + boxH * 0.16,
-        size: blk.fontSizePt,
-        font: chosenFont,
-        color: rgb(c.r, c.g, c.b),
-        maxWidth: Math.max(boxW, pw - pdfX - 20),
+  // Comprobación independiente: se vuelve a leer el archivo y se busca el texto eliminado.
+  const toCheck = [...byPage].filter(([p]) => pages[p] && !unresolved.has(p));
+  if (toCheck.length > 0) {
+    const before = await loadPdfProxy(tab.pdfBytes);
+    const after = await loadPdfProxy(await pdfDoc.save({ updateFieldAppearances: false }));
+    try {
+      for (const [p, blocks] of toCheck) {
+        const was = await squashedPageText(before, p);
+        const is = await squashedPageText(after, p);
+        const wanted = new Map<string, number>();
+        for (const b of blocks) {
+          const text = squash(b.originalText);
+          if (text) wanted.set(text, (wanted.get(text) ?? 0) + 1);
+        }
+        for (const [text, n] of wanted) {
+          const had = was.split(text).length - 1;
+          if (had > 0 && is.split(text).length - 1 > had - n) unresolved.add(p);
+        }
+      }
+    } finally {
+      await Promise.all([before.destroy(), after.destroy()]);
+    }
+  }
+  return unresolved;
+}
+
+/** Quita de una página sus campos de formulario, también del árbol donde se guarda su valor. */
+function detachWidgets(pdfDoc: PDFDocument, page: PDFPage) {
+  const annots = page.node.lookup(PDFName.of('Annots'));
+  if (!(annots instanceof PDFArray)) return;
+  const gone = new Set<unknown>();
+  for (let i = 0; i < annots.size(); i++) gone.add(annots.lookup(i));
+  const prune = (list: PDFArray) => {
+    for (let i = list.size() - 1; i >= 0; i--) {
+      const field = list.lookup(i);
+      if (!(field instanceof PDFDict)) continue;
+      const kids = field.lookup(PDFName.of('Kids'));
+      if (kids instanceof PDFArray) prune(kids);
+      if (gone.has(field) || (kids instanceof PDFArray && kids.size() === 0)) list.remove(i);
+    }
+  };
+  const form = pdfDoc.catalog.lookup(PDFName.of('AcroForm'));
+  const fields = form instanceof PDFDict ? form.lookup(PDFName.of('Fields')) : undefined;
+  if (fields instanceof PDFArray) prune(fields);
+}
+
+/** Sustituye todo el contenido de una página por su imagen, con las censuras ya quemadas. */
+async function rasterizePage(
+  pdfDoc: PDFDocument,
+  proxy: pdfjsLib.PDFDocumentProxy,
+  pageIndex: number,
+  redactions: PdfOverlayObject[]
+) {
+  const source = await proxy.getPage(pageIndex + 1);
+  const base = source.getViewport({ scale: 1 });
+  const viewport = source.getViewport({ scale: Math.min(2.2, 8000 / Math.max(base.width, base.height)) });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await source.render({
+    canvasContext: ctx,
+    viewport,
+    // Sin censuras, los campos y enlaces siguen vivos encima de la imagen.
+    annotationMode: redactions.length ? pdfjsLib.AnnotationMode.ENABLE : pdfjsLib.AnnotationMode.DISABLE,
+  }).promise;
+
+  for (const red of redactions) {
+    const { width: cw, height: ch } = canvas;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(red.x * cw, red.y * ch, red.width * cw, red.height * ch);
+    if (!red.overlayLabel) continue;
+    const turn = red.rotation ?? 0;
+    const [lw, lh] = turn % 180 === 0 ? [red.width * cw, red.height * ch] : [red.height * ch, red.width * cw];
+    ctx.save();
+    ctx.translate((red.x + red.width / 2) * cw, (red.y + red.height / 2) * ch);
+    ctx.rotate((turn * Math.PI) / 180);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${Math.max(11, Math.min(20, Math.floor(lh * 0.55)))}px monospace`;
+    ctx.fillText(red.overlayLabel, -lw / 2 + 6, lh * 0.22);
+    ctx.restore();
+  }
+
+  const image = await pdfDoc.embedPng(canvas.toDataURL('image/png'));
+  const page = pdfDoc.getPages()[pageIndex];
+  const { pw, ph, toUser } = pageGeometry(page);
+  if (redactions.length) detachWidgets(pdfDoc, page);
+  const keep = new Set(['Type', 'Parent', 'MediaBox', 'CropBox', 'Rotate', 'UserUnit']);
+  if (!redactions.length) keep.add('Annots');
+  pinInheritedAttributes(page);
+  for (const key of page.node.keys()) if (!keep.has(key.decodeText())) page.node.delete(key);
+
+  const { context } = pdfDoc;
+  const [a, b, c, d, e, f] = multiply([pw, 0, 0, ph, 0, 0], toUser);
+  const stream = context.flateStream(`q ${[a, b, c, d, e, f].map((n) => n.toFixed(4)).join(' ')} cm /Img Do Q`);
+  page.node.set(PDFName.of('Contents'), context.register(stream));
+  page.node.set(PDFName.of('Resources'), context.obj({ XObject: { Img: image.ref } }));
+}
+
+/** Lo censurado puede repetirse fuera de la página: marcadores, título, XMP o accesibilidad. */
+function scrubHiddenCopies(pdfDoc: PDFDocument, isSecret: (value: string) => boolean) {
+  stripStructureText(pdfDoc);
+  for (const [, obj] of pdfDoc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFDict)) continue;
+    for (const key of ['Title', 'Subject', 'Keywords', 'Author', 'Alt']) {
+      const value = obj.lookup(PDFName.of(key));
+      if ((value instanceof PDFString || value instanceof PDFHexString) && isSecret(value.decodeText())) {
+        obj.set(PDFName.of(key), PDFHexString.fromText(REDACTED));
+      }
+    }
+  }
+  pdfDoc.catalog.delete(PDFName.of('Metadata'));
+}
+
+export async function compileFinalPdf(tab: DocumentTab, options: CompileOptions = {}): Promise<CompileResult> {
+  const redactionsByPage = new Map<number, PdfOverlayObject[]>();
+  for (const r of appliedRedactions(tab)) {
+    redactionsByPage.set(r.pageIndex, [...(redactionsByPage.get(r.pageIndex) ?? []), r]);
+  }
+  const rasterPages = new Set([...redactionsByPage.keys(), ...(options.rasterizePages ?? [])]);
+
+  let pdfDoc = await PDFDocument.load(tab.pdfBytes);
+  const stillThere = await removeReplacedText(pdfDoc, tab);
+  const unresolvedPages = [...stillThere].filter((p) => !rasterPages.has(p)).sort((a, b) => a - b);
+
+  // Primero lo que debe quedar debajo de las censuras: textos editados y todo lo dibujado
+  // en esas páginas. Así nada tapado sobrevive ni se pinta por encima del negro.
+  await drawNativeEdits(pdfDoc, tab, stillThere);
+  const goesUnder = (o: PdfOverlayObject) => {
+    const reds = redactionsByPage.get(o.pageIndex);
+    return Boolean(reds) && (o.kind !== 'form-field' || reds!.some((r) => overlaps(o, r)));
+  };
+  const objects = tab.objects.filter(
+    (o) => o.visible !== false && !(o.kind === 'redaction' && o.redactionApplied)
+  );
+  if (rasterPages.size > 0) {
+    await drawObjects(pdfDoc, objects.filter(goesUnder), true);
+    const staged = await pdfDoc.save({ updateFieldAppearances: false });
+    const proxy = await loadPdfProxy(staged);
+    pdfDoc = await PDFDocument.load(staged);
+    try {
+      for (const p of rasterPages) {
+        if (p < proxy.numPages) await rasterizePage(pdfDoc, proxy, p, redactionsByPage.get(p) ?? []);
+      }
+    } finally {
+      await proxy.destroy();
+    }
+    if (redactionsByPage.size > 0) scrubHiddenCopies(pdfDoc, redactedTextMatcher(tab));
+  }
+  await drawObjects(pdfDoc, objects.filter((o) => !goesUnder(o)), Boolean(options.flattenForms));
+
+  if (options.flattenForms) {
+    try {
+      pdfDoc.getForm().flatten();
+    } catch {
+      // Safe fallback
+    }
+  }
+
+  // Marca de agua, encabezados y numeración
+  const fontSans = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontSansBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
+  const pages = pdfDoc.getPages();
+  if (tab.watermark.enabled || tab.headerFooter.enabled || tab.bates.enabled) {
+    for (const [pIdx, page] of pages.entries()) {
+      const { pw, ph, toUser } = pageGeometry(page);
+      await drawInFrame(page, toUser, () => {
+        applyWatermarkToPage(page, pw, ph, tab.watermark, fontSansBold);
+        applyHeaderFooterToPage(page, pw, ph, pIdx + 1, pages.length, tab.headerFooter, fontSans);
+        applyBatesToPage(page, pw, ph, pIdx, tab.bates, fontMono);
       });
     }
   }
 
-  // Apply Overlay Objects
-  const form = pdfDoc.getForm();
+  // Metadata Management / Sanitization
+  if (options.sanitizeMetadata) {
+    pdfDoc.catalog.delete(PDFName.of('Metadata'));
+    pdfDoc.setTitle('');
+    pdfDoc.setAuthor('');
+    pdfDoc.setSubject('');
+    pdfDoc.setKeywords([]);
+    pdfDoc.setCreator('Sanitized PDF');
+    pdfDoc.setProducer('Sanitized PDF');
+  } else {
+    const isSecret = redactedTextMatcher(tab);
+    pdfDoc.setTitle(isSecret(tab.metadata.title) ? REDACTED : sanitizeWinAnsi(tab.metadata.title));
+    pdfDoc.setAuthor(sanitizeWinAnsi(tab.metadata.author));
+    pdfDoc.setSubject(sanitizeWinAnsi(tab.metadata.subject));
+    if (tab.metadata.keywords) {
+      pdfDoc.setKeywords(tab.metadata.keywords.split(',').map((k) => sanitizeWinAnsi(k.trim())));
+    }
+  }
 
-  for (const obj of tab.objects) {
-    if (obj.visible === false) continue;
-    if (obj.kind === 'redaction' && options.burnPermanentRedactions && obj.redactionApplied) continue;
+  return { bytes: await saveCompact(pdfDoc), unresolvedPages };
+}
 
+const STANDARD_FONTS = {
+  sans: [
+    StandardFonts.Helvetica,
+    StandardFonts.HelveticaBold,
+    StandardFonts.HelveticaOblique,
+    StandardFonts.HelveticaBoldOblique,
+  ],
+  serif: [
+    StandardFonts.TimesRoman,
+    StandardFonts.TimesRomanBold,
+    StandardFonts.TimesRomanItalic,
+    StandardFonts.TimesRomanBoldItalic,
+  ],
+  mono: [
+    StandardFonts.Courier,
+    StandardFonts.CourierBold,
+    StandardFonts.CourierOblique,
+    StandardFonts.CourierBoldOblique,
+  ],
+  signature: Array(4).fill(StandardFonts.TimesRomanItalic) as StandardFonts[],
+};
+
+/** Reparte las fuentes estándar, incrustando solo las que se usan. */
+function fontPicker(pdfDoc: PDFDocument) {
+  const cache = new Map<StandardFonts, Promise<PDFFont>>();
+  return (style: { fontFamily?: keyof typeof STANDARD_FONTS; bold?: boolean; italic?: boolean }) => {
+    const name = STANDARD_FONTS[style.fontFamily ?? 'sans'][(style.bold ? 1 : 0) + (style.italic ? 2 : 0)];
+    if (!cache.has(name)) cache.set(name, pdfDoc.embedFont(name));
+    return cache.get(name)!;
+  };
+}
+
+/** `stillThere`: páginas donde el original no se pudo quitar y hay que taparlo. */
+async function drawNativeEdits(pdfDoc: PDFDocument, tab: DocumentTab, stillThere: Set<number>) {
+  const edits = tab.nativeTextBlocks.filter((b) => b.isModified || b.isDeleted);
+  if (edits.length === 0) return;
+  const pickFont = fontPicker(pdfDoc);
+  const pages = pdfDoc.getPages();
+
+  for (const blk of edits) {
+    const page = pages[blk.pageIndex];
+    if (!page) continue;
+    const { pw, ph, toUser } = pageGeometry(page);
+    const turn = blk.rotation ?? 0;
+    const { matrix, w, h } = boxFrame(blk, turn, pw, ph);
+    // Espacio libre desde el inicio del texto hasta el borde de la página, en su dirección.
+    const room =
+      turn === 90
+        ? (1 - blk.y) * ph
+        : turn === 180
+          ? (blk.x + blk.width) * pw
+          : turn === 270
+            ? (blk.y + blk.height) * ph
+            : (1 - blk.x) * pw;
+
+    await drawInFrame(page, multiply(matrix, toUser), async () => {
+      if (!blk.originalText || stillThere.has(blk.pageIndex)) {
+        const bg = hexToRgbNormalized(blk.bgColor || '#ffffff');
+        page.drawRectangle({ x: -1, y: -1, width: w + 2, height: h + 2, color: rgb(bg.r, bg.g, bg.b) });
+      }
+      if (blk.isDeleted || !blk.currentText.trim()) return;
+      const c = hexToRgbNormalized(blk.color || '#111827');
+      page.drawText(sanitizeWinAnsi(blk.currentText), {
+        x: 0,
+        y: h * (1 - (blk.baseline ?? 0.84)),
+        size: blk.fontSizePt,
+        font: await pickFont(blk),
+        color: rgb(c.r, c.g, c.b),
+        maxWidth: Math.max(w, blk.currentText.length * blk.fontSizePt * 0.45, room - 20),
+      });
+    });
+  }
+}
+
+/** Coloca un campo interactivo: su rectángulo va en coordenadas del PDF, no en las visibles. */
+function placeField(
+  field: PDFTextField | PDFDropdown | PDFCheckBox,
+  page: PDFPage,
+  frame: Matrix,
+  width: number,
+  height: number
+) {
+  const [ax, ay] = applyMatrix(frame, 0, 0);
+  const [bx, by] = applyMatrix(frame, width, height);
+  const angle = (Math.round((Math.atan2(frame[1], frame[0]) * 180) / Math.PI / 90) * 90 + 360) % 360;
+  field.addToPage(page, { x: 0, y: 0, width, height, rotate: degrees(angle) });
+  const widgets = field.acroField.getWidgets();
+  widgets[widgets.length - 1].setRectangle({
+    x: Math.min(ax, bx),
+    y: Math.min(ay, by),
+    width: Math.abs(bx - ax),
+    height: Math.abs(by - ay),
+  });
+}
+
+async function drawObjects(pdfDoc: PDFDocument, objects: PdfOverlayObject[], staticFields: boolean) {
+  if (objects.length === 0) return;
+  const fontSans = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontSansBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
+  const fontSignature = await pdfDoc.embedFont(StandardFonts.TimesRomanItalic);
+  const pickFont = fontPicker(pdfDoc);
+  const pages = pdfDoc.getPages();
+
+  for (const obj of objects) {
     const page = pages[obj.pageIndex];
     if (!page) continue;
-    const { width: pw, height: ph } = page.getSize();
-
-    const x = obj.x * pw;
-    const w = obj.width * pw;
-    const h = obj.height * ph;
-    const y = ph - (obj.y + obj.height) * ph;
+    const { pw, ph, toUser } = pageGeometry(page);
+    const byPoints = ['line', 'arrow', 'freehand', 'measurement'].includes(obj.kind);
+    const box = boxFrame(obj, obj.rotation ?? 0, pw, ph);
+    const frame = byPoints ? toUser : multiply(box.matrix, toUser);
+    const { w, h } = box;
+    const x = 0;
+    const y = 0;
     const c = hexToRgbNormalized(obj.color || '#2563eb');
     const opacity = obj.opacity ?? 1;
 
-    switch (obj.kind) {
-      case 'highlight': {
-        page.drawRectangle({
-          x,
-          y,
-          width: w,
-          height: h,
-          color: rgb(c.r, c.g, c.b),
-          opacity: 0.35,
-        });
-        break;
-      }
-      case 'underline': {
-        page.drawLine({
-          start: { x, y },
-          end: { x: x + w, y },
-          thickness: 1.8,
-          color: rgb(c.r, c.g, c.b),
-          opacity,
-        });
-        break;
-      }
-      case 'strikeout': {
-        page.drawLine({
-          start: { x, y: y + h * 0.45 },
-          end: { x: x + w, y: y + h * 0.45 },
-          thickness: 1.8,
-          color: rgb(c.r, c.g, c.b),
-          opacity,
-        });
-        break;
-      }
-      case 'rect':
-      case 'cloud': {
-        const fc = obj.fillColor ? hexToRgbNormalized(obj.fillColor) : null;
-        page.drawRectangle({
-          x,
-          y,
-          width: w,
-          height: h,
-          borderColor: rgb(c.r, c.g, c.b),
-          borderWidth: obj.strokeWidth || 2,
-          color: fc ? rgb(fc.r, fc.g, fc.b) : undefined,
-          opacity: fc ? 0.2 : undefined,
-          borderOpacity: opacity,
-        });
-        break;
-      }
-      case 'ellipse': {
-        page.drawEllipse({
-          x: x + w / 2,
-          y: y + h / 2,
-          xScale: w / 2,
-          yScale: h / 2,
-          borderColor: rgb(c.r, c.g, c.b),
-          borderWidth: obj.strokeWidth || 2,
-          borderOpacity: opacity,
-        });
-        break;
-      }
-      case 'line':
-      case 'arrow':
-      case 'freehand':
-      case 'measurement': {
-        const pts = obj.points || [];
-        for (let i = 0; i < pts.length - 1; i++) {
-          const pA = { x: pts[i].x * pw, y: ph - pts[i].y * ph };
-          const pB = { x: pts[i + 1].x * pw, y: ph - pts[i + 1].y * ph };
-          page.drawLine({
-            start: pA,
-            end: pB,
-            thickness: obj.strokeWidth || 2,
-            color: rgb(c.r, c.g, c.b),
-            opacity,
-          });
+    if (obj.kind === 'form-field' && !staticFields) {
+      const form = pdfDoc.getForm();
+      const baseName = sanitizeWinAnsi(obj.fieldName || `field_${obj.id}`).replace(/[\s.]+/g, '_');
+      // Dos campos con el mismo nombre harían que uno desapareciera.
+      let fname = baseName;
+      for (let n = 2; form.getFieldMaybe(fname); n++) fname = `${baseName}_${n}`;
+      if (obj.fieldType === 'checkbox') {
+        const cb = form.createCheckBox(fname);
+        placeField(cb, page, frame, Math.max(14, w), Math.max(14, h));
+        if (obj.fieldValue === true) cb.check();
+      } else if (obj.fieldType === 'dropdown') {
+        const dd = form.createDropdown(fname);
+        const opts = obj.fieldOptions?.length ? obj.fieldOptions : ['Opción 1', 'Opción 2'];
+        dd.addOptions(opts.map(sanitizeWinAnsi));
+        if (typeof obj.fieldValue === 'string' && opts.includes(obj.fieldValue)) {
+          dd.select(sanitizeWinAnsi(obj.fieldValue));
         }
-        if (obj.kind === 'measurement' && obj.measurementKind === 'area' && pts.length >= 3) {
-          const pFirst = { x: pts[0].x * pw, y: ph - pts[0].y * ph };
-          const pLast = { x: pts[pts.length - 1].x * pw, y: ph - pts[pts.length - 1].y * ph };
-          page.drawLine({
-            start: pLast,
-            end: pFirst,
-            thickness: obj.strokeWidth || 2,
-            color: rgb(c.r, c.g, c.b),
-            opacity,
-          });
-        }
-        if (obj.kind === 'measurement' && obj.measuredLabel && pts.length > 0) {
-          const midPt = pts[Math.floor(pts.length / 2)];
-          const lx = midPt.x * pw;
-          const ly = ph - midPt.y * ph + 6;
-          page.drawRectangle({
-            x: lx - 2,
-            y: ly - 2,
-            width: obj.measuredLabel.length * 5.8 + 8,
-            height: 14,
-            color: rgb(1, 1, 1),
-            borderColor: rgb(c.r, c.g, c.b),
-            borderWidth: 0.8,
-          });
-          page.drawText(sanitizeWinAnsi(obj.measuredLabel), {
-            x: lx + 2,
-            y: ly + 1.5,
-            size: 8.5,
-            font: fontSansBold,
-            color: rgb(c.r, c.g, c.b),
-          });
-        }
-        break;
+        placeField(dd, page, frame, w, h);
+      } else {
+        const tf = form.createTextField(fname);
+        if (typeof obj.fieldValue === 'string') tf.setText(sanitizeWinAnsi(obj.fieldValue));
+        placeField(tf, page, frame, w, h);
       }
-      case 'text':
-      case 'callout':
-      case 'sticky-note': {
-        if (obj.kind === 'callout' || obj.kind === 'sticky-note') {
-          const bg = obj.kind === 'sticky-note' ? rgb(1, 0.96, 0.72) : rgb(0.96, 0.98, 1);
+      continue;
+    }
+
+    await drawInFrame(page, frame, async () => {
+      switch (obj.kind) {
+        case 'highlight': {
           page.drawRectangle({
             x,
             y,
-            width: Math.max(w, 95),
-            height: Math.max(h, 26),
-            color: bg,
-            borderColor: rgb(c.r, c.g, c.b),
-            borderWidth: 1.2,
-          });
-        }
-        if (obj.text) {
-          const fSize = obj.fontSize || 11;
-          const fnt =
-            obj.fontFamily === 'signature'
-              ? fontSignature
-              : obj.fontFamily === 'mono'
-                ? fontMono
-                : obj.bold
-                  ? fontSansBold
-                  : fontSans;
-          page.drawText(sanitizeWinAnsi(obj.text), {
-            x: x + (obj.kind === 'text' ? 0 : 5),
-            y: y + Math.max(4, h - fSize - 4),
-            size: fSize,
-            font: fnt,
+            width: w,
+            height: h,
             color: rgb(c.r, c.g, c.b),
-            maxWidth: Math.max(w, 220),
+            opacity: 0.35,
           });
+          break;
         }
-        break;
-      }
-      case 'stamp': {
-        const label = obj.stampPreset || obj.text || 'APROBADO';
-        page.drawRectangle({
-          x,
-          y,
-          width: w,
-          height: h,
-          borderColor: rgb(c.r, c.g, c.b),
-          borderWidth: 2.2,
-          opacity: 0.9,
-        });
-        page.drawText(sanitizeWinAnsi(label), {
-          x: x + 8,
-          y: y + h * 0.44,
-          size: Math.max(10, Math.min(18, h * 0.36)),
-          font: fontSansBold,
-          color: rgb(c.r, c.g, c.b),
-        });
-        if (obj.includeTimestamp) {
-          const ts = new Date().toLocaleDateString('es-ES');
-          page.drawText(`Fecha: ${ts}`, {
-            x: x + 8,
-            y: y + 6,
-            size: 7.5,
-            font: fontMono,
+        case 'underline': {
+          page.drawLine({
+            start: { x, y },
+            end: { x: x + w, y },
+            thickness: 1.8,
             color: rgb(c.r, c.g, c.b),
+            opacity,
           });
+          break;
         }
-        break;
-      }
-      case 'redaction': {
-        page.drawRectangle({
-          x,
-          y,
-          width: w,
-          height: h,
-          color: obj.redactionApplied ? rgb(0, 0, 0) : undefined,
-          borderColor: rgb(0.85, 0.1, 0.1),
-          borderWidth: obj.redactionApplied ? 0 : 1.5,
-        });
-        if (obj.redactionApplied && obj.overlayLabel) {
-          page.drawText(sanitizeWinAnsi(obj.overlayLabel), {
-            x: x + 4,
-            y: y + h * 0.25,
-            size: Math.max(7, Math.min(11, h * 0.55)),
-            font: fontMono,
-            color: rgb(1, 1, 1),
+        case 'strikeout': {
+          page.drawLine({
+            start: { x, y: y + h * 0.45 },
+            end: { x: x + w, y: y + h * 0.45 },
+            thickness: 1.8,
+            color: rgb(c.r, c.g, c.b),
+            opacity,
           });
+          break;
         }
-        break;
-      }
-      case 'image':
-      case 'signature': {
-        if (obj.imageDataUrl) {
-          try {
-            const img = obj.imageDataUrl.startsWith('data:image/jpeg')
-              ? await pdfDoc.embedJpg(obj.imageDataUrl)
-              : await pdfDoc.embedPng(obj.imageDataUrl);
-            page.drawImage(img, { x, y, width: w, height: h, opacity });
-          } catch {
-            // Fallback for typed signatures without imageDataUrl
-          }
-        } else if (obj.text) {
-          page.drawText(sanitizeWinAnsi(obj.text), {
+        case 'rect':
+        case 'cloud': {
+          const fc = obj.fillColor ? hexToRgbNormalized(obj.fillColor) : null;
+          page.drawRectangle({
             x,
-            y: y + h * 0.25,
-            size: obj.fontSize || 22,
-            font: fontSignature,
+            y,
+            width: w,
+            height: h,
+            borderColor: rgb(c.r, c.g, c.b),
+            borderWidth: obj.strokeWidth || 2,
+            borderDashArray: obj.kind === 'cloud' ? [6, 4] : undefined,
+            color: fc ? rgb(fc.r, fc.g, fc.b) : undefined,
+            opacity: fc ? 0.2 : undefined,
+            borderOpacity: opacity,
+          });
+          break;
+        }
+        case 'ellipse': {
+          page.drawEllipse({
+            x: x + w / 2,
+            y: y + h / 2,
+            xScale: w / 2,
+            yScale: h / 2,
+            borderColor: rgb(c.r, c.g, c.b),
+            borderWidth: obj.strokeWidth || 2,
+            borderOpacity: opacity,
+          });
+          break;
+        }
+        case 'line':
+        case 'arrow':
+        case 'freehand':
+        case 'measurement': {
+          const pts = obj.points || [];
+          for (let i = 0; i < pts.length - 1; i++) {
+            const pA = { x: pts[i].x * pw, y: ph - pts[i].y * ph };
+            const pB = { x: pts[i + 1].x * pw, y: ph - pts[i + 1].y * ph };
+            page.drawLine({
+              start: pA,
+              end: pB,
+              thickness: obj.strokeWidth || 2,
+              color: rgb(c.r, c.g, c.b),
+              opacity,
+            });
+          }
+          if (obj.kind === 'measurement' && obj.measurementKind === 'area' && pts.length >= 3) {
+            const pFirst = { x: pts[0].x * pw, y: ph - pts[0].y * ph };
+            const pLast = { x: pts[pts.length - 1].x * pw, y: ph - pts[pts.length - 1].y * ph };
+            page.drawLine({
+              start: pLast,
+              end: pFirst,
+              thickness: obj.strokeWidth || 2,
+              color: rgb(c.r, c.g, c.b),
+              opacity,
+            });
+          }
+          if (obj.kind === 'measurement' && obj.measuredLabel && pts.length > 0) {
+            const midPt = pts[Math.floor(pts.length / 2)];
+            const lx = midPt.x * pw;
+            const ly = ph - midPt.y * ph + 6;
+            page.drawRectangle({
+              x: lx - 2,
+              y: ly - 2,
+              width: obj.measuredLabel.length * 5.8 + 8,
+              height: 14,
+              color: rgb(1, 1, 1),
+              borderColor: rgb(c.r, c.g, c.b),
+              borderWidth: 0.8,
+            });
+            page.drawText(sanitizeWinAnsi(obj.measuredLabel), {
+              x: lx + 2,
+              y: ly + 1.5,
+              size: 8.5,
+              font: fontSansBold,
+              color: rgb(c.r, c.g, c.b),
+            });
+          }
+          break;
+        }
+        case 'text':
+        case 'callout':
+        case 'sticky-note': {
+          if (obj.kind === 'callout' || obj.kind === 'sticky-note') {
+            const bg = obj.kind === 'sticky-note' ? rgb(1, 0.96, 0.72) : rgb(0.96, 0.98, 1);
+            page.drawRectangle({
+              x,
+              y,
+              width: Math.max(w, 95),
+              height: Math.max(h, 26),
+              color: bg,
+              borderColor: rgb(c.r, c.g, c.b),
+              borderWidth: 1.2,
+            });
+          }
+          if (obj.text) {
+            const fSize = obj.fontSize || 11;
+            const fnt = await pickFont(obj);
+            page.drawText(sanitizeWinAnsi(obj.text), {
+              x: x + (obj.kind === 'text' ? 0 : 5),
+              y: y + Math.max(4, h - fSize - 4),
+              size: fSize,
+              font: fnt,
+              color: rgb(c.r, c.g, c.b),
+              maxWidth: Math.max(w, 220),
+            });
+          }
+          break;
+        }
+        case 'stamp': {
+          const label = obj.stampPreset || obj.text || 'APROBADO';
+          page.drawRectangle({
+            x,
+            y,
+            width: w,
+            height: h,
+            borderColor: rgb(c.r, c.g, c.b),
+            borderWidth: 2.2,
+            opacity: 0.9,
+          });
+          page.drawText(sanitizeWinAnsi(label), {
+            x: x + 8,
+            y: y + h * 0.44,
+            size: Math.max(10, Math.min(18, h * 0.36)),
+            font: fontSansBold,
             color: rgb(c.r, c.g, c.b),
           });
+          if (obj.includeTimestamp) {
+            const ts = new Date().toLocaleDateString('es-ES');
+            page.drawText(`Fecha: ${ts}`, {
+              x: x + 8,
+              y: y + 6,
+              size: 7.5,
+              font: fontMono,
+              color: rgb(c.r, c.g, c.b),
+            });
+          }
+          break;
         }
-        break;
-      }
-      case 'form-field': {
-        const fname = sanitizeWinAnsi(obj.fieldName || `field_${obj.id}`).replace(/\s+/g, '_');
-        if (options.flattenForms) {
+        case 'redaction': {
+          page.drawRectangle({
+            x,
+            y,
+            width: w,
+            height: h,
+            color: obj.redactionApplied ? rgb(0, 0, 0) : undefined,
+            borderColor: rgb(0.85, 0.1, 0.1),
+            borderWidth: obj.redactionApplied ? 0 : 1.5,
+          });
+          if (obj.redactionApplied && obj.overlayLabel) {
+            page.drawText(sanitizeWinAnsi(obj.overlayLabel), {
+              x: x + 4,
+              y: y + h * 0.25,
+              size: Math.max(7, Math.min(11, h * 0.55)),
+              font: fontMono,
+              color: rgb(1, 1, 1),
+            });
+          }
+          break;
+        }
+        case 'image':
+        case 'signature': {
+          if (obj.imageDataUrl) {
+            try {
+              const img = obj.imageDataUrl.startsWith('data:image/jpeg')
+                ? await pdfDoc.embedJpg(obj.imageDataUrl)
+                : await pdfDoc.embedPng(obj.imageDataUrl);
+              // Igual que en pantalla: centrada en su recuadro y sin deformar.
+              const { width, height } = img.scaleToFit(w, h);
+              page.drawImage(img, { x: x + (w - width) / 2, y: y + (h - height) / 2, width, height, opacity });
+            } catch {
+              // Fallback for typed signatures without imageDataUrl
+            }
+          } else if (obj.text) {
+            page.drawText(sanitizeWinAnsi(obj.text), {
+              x,
+              y: y + h * 0.25,
+              size: obj.fontSize || 22,
+              font: fontSignature,
+              color: rgb(c.r, c.g, c.b),
+            });
+          }
+          break;
+        }
+        case 'form-field': {
           page.drawRectangle({
             x,
             y,
@@ -880,96 +1208,13 @@ export async function compileFinalPdfBytes(
             font: fontSans,
             color: rgb(0.1, 0.14, 0.22),
           });
-        } else {
-          try {
-            if (obj.fieldType === 'checkbox') {
-              const cb = form.createCheckBox(fname);
-              if (obj.fieldValue === true) cb.check();
-              cb.addToPage(page, { x, y, width: Math.max(14, w), height: Math.max(14, h) });
-            } else if (obj.fieldType === 'dropdown') {
-              const dd = form.createDropdown(fname);
-              const opts = obj.fieldOptions?.length ? obj.fieldOptions : ['Opción 1', 'Opción 2'];
-              dd.addOptions(opts.map(sanitizeWinAnsi));
-              if (typeof obj.fieldValue === 'string' && opts.includes(obj.fieldValue)) {
-                dd.select(sanitizeWinAnsi(obj.fieldValue));
-              }
-              dd.addToPage(page, { x, y, width: w, height: h });
-            } else {
-              const tf = form.createTextField(fname);
-              if (typeof obj.fieldValue === 'string') tf.setText(sanitizeWinAnsi(obj.fieldValue));
-              tf.addToPage(page, { x, y, width: w, height: h });
-            }
-          } catch {
-            // Ignore duplicate field name collisions gracefully
-          }
+          break;
         }
-        break;
+        default:
+          break;
       }
-      default:
-        break;
-    }
+    });
   }
-
-  if (options.flattenForms) {
-    try {
-      form.flatten();
-    } catch {
-      // Safe fallback
-    }
-  }
-
-  // Step 3: Apply Watermarks, Headers/Footers, and Legal Bates Numbering across all pages
-  pages.forEach((page, pIdx) => {
-    const { width: pw, height: ph } = page.getSize();
-    applyWatermarkToPage(page, pw, ph, tab.watermark, fontSansBold);
-    applyHeaderFooterToPage(page, pw, ph, pIdx + 1, totalPages, tab.headerFooter, fontSans);
-    applyBatesToPage(page, pw, ph, pIdx, tab.bates, fontMono);
-  });
-
-  // Step 4: Append Cryptographic Verification Seal banner if present
-  if (tab.cryptoSeal) {
-    const lastPage = pages[pages.length - 1];
-    if (lastPage) {
-      lastPage.drawRectangle({
-        x: 30,
-        y: 16,
-        width: 535,
-        height: 40,
-        color: rgb(0.93, 0.98, 0.95),
-        borderColor: rgb(0.1, 0.55, 0.35),
-        borderWidth: 1,
-      });
-      lastPage.drawText(
-        sanitizeWinAnsi(
-          `SELLADO CRIPTOGRAFICAMENTE (ECDSA P-256 + SHA-256) por ${tab.cryptoSeal.signerName} (${tab.cryptoSeal.signerRole})`
-        ),
-        { x: 38, y: 41, size: 8, font: fontSansBold, color: rgb(0.06, 0.38, 0.22) }
-      );
-      lastPage.drawText(
-        `SHA-256: ${tab.cryptoSeal.sha256Hash.slice(0, 44)}... | KeyID: ${tab.cryptoSeal.publicKeyFingerprint}`,
-        { x: 38, y: 26, size: 7.2, font: fontMono, color: rgb(0.15, 0.35, 0.25) }
-      );
-    }
-  }
-
-  // Step 5: Metadata Management / Sanitization
-  if (options.sanitizeMetadata) {
-    pdfDoc.setTitle('');
-    pdfDoc.setAuthor('');
-    pdfDoc.setSubject('');
-    pdfDoc.setKeywords([]);
-    pdfDoc.setCreator('Sanitized PDF');
-    pdfDoc.setProducer('Sanitized PDF');
-  } else {
-    pdfDoc.setTitle(sanitizeWinAnsi(tab.metadata.title));
-    pdfDoc.setAuthor(sanitizeWinAnsi(tab.metadata.author));
-    pdfDoc.setSubject(sanitizeWinAnsi(tab.metadata.subject));
-    if (tab.metadata.keywords) {
-      pdfDoc.setKeywords(tab.metadata.keywords.split(',').map((k) => sanitizeWinAnsi(k.trim())));
-    }
-  }
-
-  return await pdfDoc.save();
 }
 
 function applyWatermarkToPage(

@@ -1,35 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   ChevronDown,
-  Clock,
+  ChevronLeft,
   Eraser,
   EyeOff,
   FileCode2,
   FileImage,
-  FilePlus2,
   FileSpreadsheet,
   FileText,
-  FolderOpen,
   GitCompare,
   Hash,
-  HelpCircle,
   Image as ImageIcon,
   Layers,
   Lock,
+  LucideIcon,
   MonitorDown,
   PenTool,
+  Plus,
   Ruler,
   ScanText,
   Scissors,
   Search,
   ShieldCheck,
-  Sparkles,
-  Trash2,
   Type,
   Users,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +35,10 @@ import {
   UiTheme,
 } from '../types/pdf';
 import { ActiveModalType } from './StudioModals';
+import { isWicerAes256Vault } from '../services/encryptionEngine';
+import { loadPdfProxy, renderPdfPageToDataUrl } from '../services/pdfEngine';
+import { looksEncrypted } from '../services/unlockPdf';
+import { Logo, ThemeSwitch } from './ui';
 import { SEO_TOOL_ROUTES, SeoToolRoute } from '../services/seoRoutes';
 
 export interface QuickWorkflowOptions {
@@ -61,6 +59,8 @@ interface HomeWelcomeHubProps {
   onSelectOpenTab: (tabId: string) => void;
   onOpenRecentDoc: (entry: RecentDocEntry) => void;
   onRemoveRecentDoc: (name: string) => void;
+  keepLockedRecents: boolean;
+  onChangeKeepLockedRecents: (keep: boolean) => void;
   onOpenFilePicker: () => void;
   onQuickMergePdfsPicker: () => void;
   onImagesToPdfPicker: () => void;
@@ -82,21 +82,51 @@ interface QuickToolCard {
   desc: string;
   category: Exclude<ToolCategory, 'all'>;
   keywords: string;
-  badge?: string;
-  badgeColor?: string;
-  icon: React.ReactNode;
-  iconBoxClass: string;
+  Icon: LucideIcon;
   run: (forcePickFile: boolean) => void;
 }
 
 const CATEGORIES: Array<{ id: ToolCategory; label: string }> = [
   { id: 'all', label: 'Todas' },
-  { id: 'edit', label: 'Editar y Firmar' },
+  { id: 'edit', label: 'Editar y firmar' },
   { id: 'organize', label: 'Organizar' },
   { id: 'convert', label: 'Convertir' },
   { id: 'security', label: 'Seguridad' },
   { id: 'advanced', label: 'Avanzado' },
 ];
+
+const FAQ = [
+  {
+    q: '¿Es gratis editar PDFs en WICER PDF?',
+    a: 'Sí. WICER PDF es 100% gratuito, sin registro, sin marcas de agua y sin límite de archivos o tamaño.',
+  },
+  {
+    q: '¿Mis documentos se suben a algún servidor o nube?',
+    a: 'Nunca. Todo el procesamiento —editar texto, unir, dividir, convertir a Word o Excel, OCR, firmar y cifrar con contraseña— ocurre localmente dentro de tu propio navegador.',
+  },
+  {
+    q: '¿Cómo edito una factura o PDF escaneado sin dañar el diseño?',
+    a: 'Usa "Corregir una zona" para tapar y reescribir solo el dato que quieres cambiar respetando el color de fondo original, o usa "Reconocer texto (OCR)" con 3 niveles de precisión.',
+  },
+  {
+    q: '¿Puedo usar WICER PDF desde el teléfono o sin internet?',
+    a: 'Sí. Está adaptado a pantallas de teléfono y puedes instalarlo como app (PWA) en Windows, Android o iPhone para trabajar incluso sin conexión.',
+  },
+];
+
+const TEMPLATES = [
+  { id: 'blank', title: 'En blanco', desc: 'Hoja A4 vacía' },
+  { id: 'invoice', title: 'Factura', desc: 'Tabla con IVA' },
+  { id: 'nda', title: 'Contrato', desc: 'Confidencialidad' },
+  { id: 'grid', title: 'Hoja técnica', desc: 'Cuadrícula A4' },
+] as const;
+
+/** Sin tildes ni mayúsculas, para que «contrasena» encuentre «contraseña». */
+const normalize = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 
 export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   openTabs,
@@ -106,6 +136,8 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   onSelectOpenTab,
   onOpenRecentDoc,
   onRemoveRecentDoc,
+  keepLockedRecents,
+  onChangeKeepLockedRecents,
   onOpenFilePicker,
   onQuickMergePdfsPicker,
   onImagesToPdfPicker,
@@ -130,151 +162,128 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
       {
         id: 'merge',
         title: 'Unir PDF',
-        desc: 'Junta 2 o más archivos PDF en uno solo al instante.',
+        desc: 'Junta varios archivos en uno solo.',
         category: 'organize',
         keywords: 'unir juntar fusionar combinar merge varios pdf',
-        badge: 'Popular',
-        badgeColor: 'bg-rose-500/15 text-rose-600 border-rose-500/25',
-        icon: <Layers className="w-6 h-6 text-rose-600" />,
-        iconBoxClass: 'bg-rose-500/12 border-rose-500/25',
+        Icon: Layers,
         run: () => onQuickMergePdfsPicker(),
       },
       {
         id: 'edit-text',
-        title: 'Editar Texto PDF',
-        desc: 'Toca cualquier texto o cifra para cambiarlo directamente.',
+        title: 'Editar texto',
+        desc: 'Toca cualquier texto o cifra y cámbialo.',
         category: 'edit',
         keywords: 'editar texto modificar cambiar escribir nativo',
-        badge: 'Popular',
-        badgeColor: 'bg-indigo-500/15 text-indigo-600 border-indigo-500/25',
-        icon: <Type className="w-6 h-6 text-indigo-600" />,
-        iconBoxClass: 'bg-indigo-500/12 border-indigo-500/25',
+        Icon: Type,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'edit', tool: 'edit-native-text', forcePickFile: force }),
       },
       {
         id: 'patch-zone',
-        title: 'Corregir Zona',
-        desc: 'Tapa y reescribe un dato en facturas o escaneos sin OCR.',
+        title: 'Corregir una zona',
+        desc: 'Tapa y reescribe un dato en facturas o escaneos.',
         category: 'edit',
         keywords: 'corregir zona tapar borrar reescribir factura escaneo sin ocr parche',
-        badge: 'Sin OCR',
-        badgeColor: 'bg-sky-500/15 text-sky-600 border-sky-500/25',
-        icon: <Eraser className="w-6 h-6 text-sky-600" />,
-        iconBoxClass: 'bg-sky-500/12 border-sky-500/25',
+        Icon: Eraser,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'edit', tool: 'patch-text', forcePickFile: force }),
       },
       {
         id: 'split-organize',
-        title: 'Dividir y Organizar',
-        desc: 'Extrae, reordena, rota o elimina páginas de tu PDF.',
+        title: 'Dividir y organizar',
+        desc: 'Extrae, reordena, gira o elimina páginas.',
         category: 'organize',
         keywords: 'dividir separar extraer rotar eliminar paginas organizar',
-        icon: <Scissors className="w-6 h-6 text-orange-600" />,
-        iconBoxClass: 'bg-orange-500/12 border-orange-500/25',
+        Icon: Scissors,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'organize', modal: 'organizer', forcePickFile: force }),
       },
       {
         id: 'pdf-to-word',
         title: 'PDF a Word',
-        desc: 'Convierte tu PDF a documento Word (.docx) en 1 clic.',
+        desc: 'Convierte tu PDF en un documento .docx.',
         category: 'convert',
         keywords: 'pdf a word docx convertir exportar documento',
-        badge: '1 clic',
-        badgeColor: 'bg-blue-500/15 text-blue-600 border-blue-500/25',
-        icon: <FileText className="w-6 h-6 text-blue-600" />,
-        iconBoxClass: 'bg-blue-500/12 border-blue-500/25',
+        Icon: FileText,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'convert', autoExport: 'word', forcePickFile: force }),
       },
       {
         id: 'pdf-to-excel',
         title: 'PDF a Excel',
-        desc: 'Extrae tablas y cifras del PDF a hojas de cálculo (.xlsx).',
+        desc: 'Pasa tablas y cifras a una hoja .xlsx.',
         category: 'convert',
         keywords: 'pdf a excel xlsx tablas datos hoja calculo',
-        icon: <FileSpreadsheet className="w-6 h-6 text-emerald-600" />,
-        iconBoxClass: 'bg-emerald-500/12 border-emerald-500/25',
+        Icon: FileSpreadsheet,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'convert', autoExport: 'excel', forcePickFile: force }),
       },
       {
         id: 'images-to-pdf',
         title: 'Fotos a PDF',
-        desc: 'Une imágenes JPG o PNG en un solo archivo PDF limpio.',
+        desc: 'Reúne imágenes JPG o PNG en un PDF.',
         category: 'convert',
         keywords: 'imagenes fotos jpg png a pdf convertir crear',
-        icon: <ImageIcon className="w-6 h-6 text-amber-600" />,
-        iconBoxClass: 'bg-amber-500/12 border-amber-500/25',
+        Icon: ImageIcon,
         run: () => onImagesToPdfPicker(),
       },
       {
         id: 'pdf-to-images',
-        title: 'PDF a Imágenes',
-        desc: 'Exporta cada página del PDF como imagen PNG (.zip).',
+        title: 'PDF a imágenes',
+        desc: 'Guarda cada página como imagen PNG.',
         category: 'convert',
         keywords: 'pdf a imagenes png jpg fotos zip exportar',
-        icon: <FileImage className="w-6 h-6 text-teal-600" />,
-        iconBoxClass: 'bg-teal-500/12 border-teal-500/25',
+        Icon: FileImage,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'convert', autoExport: 'images', forcePickFile: force }),
       },
       {
         id: 'ocr',
-        title: 'OCR Escaneados',
-        desc: 'Reconoce texto en documentos escaneados (3 niveles).',
+        title: 'Reconocer texto (OCR)',
+        desc: 'Haz seleccionable el texto de un escaneo.',
         category: 'convert',
         keywords: 'ocr reconocer texto escaneado imagen foto lectura',
-        badge: '3 niveles',
-        badgeColor: 'bg-violet-500/15 text-violet-600 border-violet-500/25',
-        icon: <ScanText className="w-6 h-6 text-violet-600" />,
-        iconBoxClass: 'bg-violet-500/12 border-violet-500/25',
+        Icon: ScanText,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'convert', modal: 'ocr', forcePickFile: force }),
       },
       {
         id: 'sign',
         title: 'Firmar PDF',
-        desc: 'Dibuja, escribe o sube foto de tu firma electrónica.',
+        desc: 'Dibuja, escribe o sube tu firma.',
         category: 'edit',
         keywords: 'firmar firma electronica esign rubrica contrato',
-        icon: <PenTool className="w-6 h-6 text-emerald-600" />,
-        iconBoxClass: 'bg-emerald-500/12 border-emerald-500/25',
+        Icon: PenTool,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'protect', modal: 'signature', forcePickFile: force }),
       },
       {
         id: 'protect',
         title: 'Proteger PDF',
-        desc: 'Pon contraseña al PDF o cifra con bóveda AES-256.',
+        desc: 'Ponle contraseña con cifrado AES-256.',
         category: 'security',
         keywords: 'proteger contraseña clave password cifrar bloquear seguridad aes',
-        icon: <Lock className="w-6 h-6 text-rose-600" />,
-        iconBoxClass: 'bg-rose-500/12 border-rose-500/25',
+        Icon: Lock,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'protect', openEncryptModal: true, forcePickFile: force }),
       },
       {
         id: 'redact',
-        title: 'Censurar Datos',
-        desc: 'Oculta y destruye datos privados (cédulas, cuentas, emails).',
+        title: 'Censurar datos',
+        desc: 'Elimina cédulas, cuentas o correos del archivo.',
         category: 'security',
         keywords: 'censurar tapar tachar datos privados rgpd pii confidencial',
-        icon: <EyeOff className="w-6 h-6 text-slate-600" />,
-        iconBoxClass: 'bg-slate-500/12 border-slate-500/25',
+        Icon: EyeOff,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'protect', tool: 'redact-area', forcePickFile: force }),
       },
       {
         id: 'watermark',
-        title: 'Marca de Agua',
-        desc: 'Añade marcas de agua, encabezados o numeración.',
+        title: 'Marca de agua',
+        desc: 'Añade marca de agua, encabezado o numeración.',
         category: 'organize',
         keywords: 'marca de agua numerar paginas encabezado pie bates sello',
-        icon: <Hash className="w-6 h-6 text-cyan-600" />,
-        iconBoxClass: 'bg-cyan-500/12 border-cyan-500/25',
+        Icon: Hash,
         run: (force) =>
           onLaunchQuickWorkflow({
             ribbon: 'organize',
@@ -285,22 +294,20 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
       {
         id: 'compare',
         title: 'Comparar PDFs',
-        desc: 'Encuentra diferencias visuales y de texto entre 2 versiones.',
+        desc: 'Encuentra los cambios entre dos versiones.',
         category: 'advanced',
         keywords: 'comparar diferencias diff dos versiones cambios',
-        icon: <GitCompare className="w-6 h-6 text-teal-600" />,
-        iconBoxClass: 'bg-teal-500/12 border-teal-500/25',
+        Icon: GitCompare,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'measure', modal: 'compare', forcePickFile: force }),
       },
       {
         id: 'measure',
-        title: 'Medir Planos',
-        desc: 'Mide distancias y áreas a escala en planos técnicos.',
+        title: 'Medir planos',
+        desc: 'Mide distancias y áreas a escala.',
         category: 'advanced',
         keywords: 'medir planos escala distancias areas metros aec arquitectura',
-        icon: <Ruler className="w-6 h-6 text-sky-600" />,
-        iconBoxClass: 'bg-sky-500/12 border-sky-500/25',
+        Icon: Ruler,
         run: (force) =>
           onLaunchQuickWorkflow({
             ribbon: 'measure',
@@ -310,22 +317,20 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
       },
       {
         id: 'markdown',
-        title: 'Markdown a PDF',
-        desc: 'Escribe texto con formato y genera un PDF al instante.',
+        title: 'Texto a PDF',
+        desc: 'Escribe con formato Markdown y crea un PDF.',
         category: 'convert',
         keywords: 'markdown texto a pdf crear escribir documento',
-        icon: <FileCode2 className="w-6 h-6 text-purple-600" />,
-        iconBoxClass: 'bg-purple-500/12 border-purple-500/25',
+        Icon: FileCode2,
         run: () => onOpenMarkdownCreator(),
       },
       {
         id: 'collab',
-        title: 'Sala en Vivo P2P',
-        desc: 'Revisa y comenta un PDF en equipo sin servidores.',
+        title: 'Revisar en equipo',
+        desc: 'Comenta un PDF en directo con otra persona.',
         category: 'advanced',
         keywords: 'colaborar sala p2p vivo equipo compartir comentar',
-        icon: <Users className="w-6 h-6 text-fuchsia-600" />,
-        iconBoxClass: 'bg-fuchsia-500/12 border-fuchsia-500/25',
+        Icon: Users,
         run: (force) =>
           onLaunchQuickWorkflow({ ribbon: 'ai', rightPanel: 'collab', forcePickFile: force }),
       },
@@ -334,20 +339,15 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   );
 
   const filteredTools = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalize(searchQuery.trim());
     return toolCards.filter((card) => {
       const matchesCat = selectedCategory === 'all' || card.category === selectedCategory;
       if (!matchesCat) return false;
       if (!q) return true;
-      const activeSeoCard = useMemo(
-    () => (activeSeoRoute ? toolCards.find((c) => c.id === activeSeoRoute.toolId) || null : null),
-    [activeSeoRoute, toolCards]
-  );
-
-  return (
-        card.title.toLowerCase().includes(q) ||
-        card.desc.toLowerCase().includes(q) ||
-        card.keywords.includes(q)
+      return (
+        normalize(card.title).includes(q) ||
+        normalize(card.desc).includes(q) ||
+        normalize(card.keywords).includes(q)
       );
     });
   }, [toolCards, selectedCategory, searchQuery]);
@@ -358,424 +358,329 @@ export const HomeWelcomeHub: React.FC<HomeWelcomeHubProps> = ({
   );
 
   return (
-    <div className="flex-1 overflow-y-auto bg-app-canvas px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
-      <div className="max-w-6xl mx-auto space-y-5 sm:space-y-6 pb-8">
-        {/* Compact Top Bar: Privacy + Themes + PWA Install */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              100% Privado · Sin Nube
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium bg-app-panel text-app-sec border border-app-border">
-              {isOnline ? (
-                <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-              ) : (
-                <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-              )}
-              {isOnline ? 'Sin límites' : 'Modo Offline'}
-            </span>
+    <div className="flex-1 overflow-y-auto bg-app-canvas">
+      <header className="bar sticky top-0 z-20 border-b border-app-border">
+        <div className="max-w-6xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Logo />
+            <span className="text-base font-semibold tracking-tight">WICER PDF</span>
           </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'daylight' as const, label: 'Claro', dot: '#dbeafe' },
-              { id: 'sand' as const, label: 'Crema', dot: '#efe7d6' },
-              { id: 'twilight' as const, label: 'Oscuro', dot: '#2b3854' },
-            ].map((th) => (
-              <button
-                key={th.id}
-                type="button"
-                onClick={() => onChangeTheme(th.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all ${
-                  uiTheme === th.id
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                    : 'bg-app-panel text-app-sec border-app-border hover:bg-app-hover'
-                }`}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full border border-black/20"
-                  style={{ backgroundColor: th.dot }}
-                />
-                {th.label}
-              </button>
-            ))}
-
+          <div className="flex items-center gap-2">
             {canInstallPwa && (
-              <button
-                type="button"
-                onClick={onInstallPwa}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs"
-              >
-                <MonitorDown className="w-3.5 h-3.5" /> Instalar App
+              <button type="button" onClick={onInstallPwa} className="btn btn-secondary max-sm:px-3">
+                <MonitorDown className="w-4 h-4" />
+                <span className="max-sm:hidden">Instalar app</span>
+                <span className="sm:hidden">Instalar</span>
               </button>
             )}
+            <ThemeSwitch value={uiTheme} onChange={onChangeTheme} />
           </div>
         </div>
+      </header>
 
-        {/* Clean Centered iLovePDF-Style Hero */}
-        <section className="relative overflow-hidden rounded-3xl bg-app-panel border border-app-border shadow-xs px-4 py-6 sm:px-8 sm:py-8 text-center">
-          <div className="absolute -right-20 -top-20 w-64 h-64 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
-          <div className="absolute -left-20 -bottom-20 w-64 h-64 rounded-full bg-rose-500/8 blur-3xl pointer-events-none" />
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pb-16">
+        <section className="pt-10 sm:pt-16 pb-10 sm:pb-12 text-center">
+          {activeSeoRoute && (
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSeoPath('/');
+              }}
+              className="inline-flex items-center gap-1 min-h-11 mb-2 text-sm text-app-accent hover:underline"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              Todas las herramientas
+            </a>
+          )}
+          <h1 className="max-w-3xl mx-auto text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-[-0.03em] leading-[1.08] text-balance">
+            {activeSeoRoute ? activeSeoRoute.h1 : 'Tus PDF, como los necesitas.'}
+          </h1>
+          <p className="max-w-xl mx-auto mt-4 text-base sm:text-lg text-app-sec leading-relaxed text-balance">
+            {activeSeoRoute
+              ? activeSeoRoute.subtitle
+              : 'Edita, une, firma y convierte. Gratis, sin límites y sin que tus archivos salgan de este dispositivo.'}
+          </p>
 
-          <div className="relative max-w-2xl mx-auto space-y-4">
-            {activeSeoRoute && (
-              <div className="flex justify-center">
-                <a
-                  href="/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigateSeoPath('/');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-app-card hover:bg-app-hover border border-app-border text-xs font-semibold text-app-sec hover:text-app-text transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Ver todas las herramientas
-                </a>
-              </div>
-            )}
-
-            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-app-text">
-              {activeSeoRoute ? activeSeoRoute.h1 : '¿Qué quieres hacer con tu PDF hoy?'}
-            </h1>
-            <p className="text-xs sm:text-sm text-app-sec leading-relaxed">
-              {activeSeoRoute
-                ? activeSeoRoute.subtitle
-                : 'Elige una herramienta abajo o abre directamente tu archivo. Todo se procesa en tu dispositivo, sin subir nada a internet y sin límites.'}
+          {/* Soltar un archivo lo gestiona la app en toda la ventana */}
+          <div className="max-w-2xl mx-auto mt-8 rounded-2xl border border-dashed border-app-borderstrong bg-app-panel px-6 py-9 sm:py-12">
+            <button
+              type="button"
+              onClick={() => (activeSeoCard ? activeSeoCard.run(shouldForcePick) : onOpenFilePicker())}
+              className="btn btn-primary h-12 px-7 text-base rounded-full max-w-full"
+            >
+              {activeSeoRoute ? activeSeoRoute.ctaLabel : 'Abrir un PDF'}
+            </button>
+            <p className="mt-3.5 text-sm text-app-muted">
+              <span className="max-sm:hidden">o suéltalo en cualquier parte de esta página</span>
+              <span className="sm:hidden">No se sube a ningún servidor</span>
             </p>
-
-            {/* Primary CTA + Quick Search */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeSeoCard) {
-                    activeSeoCard.run(shouldForcePick);
-                  } else {
-                    onOpenFilePicker();
-                  }
-                }}
-                className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-sm font-bold shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 shrink-0"
-              >
-                <FolderOpen className="w-4 h-4" />
-                {activeSeoRoute ? activeSeoRoute.ctaLabel : 'Seleccionar archivo PDF'}
-              </button>
-
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 text-app-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar herramienta (ej. unir, word, firmar, ocr)..."
-                  className="w-full pl-10 pr-8 py-3 rounded-2xl bg-app-card border border-app-border text-xs sm:text-sm text-app-text placeholder:text-app-muted focus:outline-none focus:border-indigo-500 transition-colors"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-app-muted hover:text-app-text"
-                    aria-label="Limpiar búsqueda"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="text-[11px] text-app-muted">
-              También puedes arrastrar y soltar cualquier archivo <strong>.PDF</strong>, imagen o bóveda <strong>.AES256</strong> en cualquier lugar de la pantalla.
-            </div>
           </div>
+          <p className="mt-4 inline-flex items-center gap-1.5 text-xs text-app-muted">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {isOnline ? 'Todo se procesa en tu dispositivo' : 'Sin conexión: puedes seguir trabajando'}
+          </p>
         </section>
 
-        {/* Active Open Tabs Bar (if user already has files open) */}
         {openTabs.length > 0 && (
-          <section className="rounded-2xl bg-app-panel border border-indigo-500/25 p-3.5 sm:p-4 shadow-2xs space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-app-text">
-                <Sparkles className="w-4 h-4 text-indigo-600" />
-                <span>Abiertos ahora ({openTabs.length})</span>
-              </div>
-              <div className="flex items-center gap-1 bg-app-card p-1 rounded-xl border border-app-border text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setTargetMode('current')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                    targetMode === 'current'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-app-sec hover:text-app-text'
-                  }`}
-                >
-                  Usar abierto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTargetMode('new')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                    targetMode === 'new'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-app-sec hover:text-app-text'
-                  }`}
-                >
-                  Elegir archivo nuevo
-                </button>
+          <section className="pb-10">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <h2 className="text-xl font-semibold tracking-tight">Abiertos ahora</h2>
+              <div role="group" aria-label="Dónde aplicar la herramienta" className="inline-flex p-0.5 rounded-lg bg-app-hover text-sm">
+                {(
+                  [
+                    ['current', 'Usar abierto'],
+                    ['new', 'Elegir otro archivo'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={targetMode === id}
+                    onClick={() => setTargetMode(id)}
+                    className={`h-8 max-md:h-11 px-3 rounded-md transition-colors ${
+                      targetMode === id ? 'bg-app-panel text-app-text shadow-sm' : 'text-app-sec hover:text-app-text'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
-
-            <div className="flex gap-2 overflow-x-auto pb-0.5">
+            <div className="flex gap-3 overflow-x-auto pb-1">
               {openTabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => onSelectOpenTab(t.id)}
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-app-card hover:bg-app-hover border border-app-border transition-colors shrink-0 text-left max-w-[260px]"
+                  className="flex items-center gap-3 px-4 py-3 rounded-xl bg-app-panel hover:bg-app-hover border border-app-border transition-colors shrink-0 text-left max-w-[280px]"
                 >
-                  <div className="w-7 h-7 rounded-lg bg-indigo-600/15 text-indigo-600 flex items-center justify-center font-bold text-[10px] shrink-0">
-                    PDF
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-app-text truncate">{t.name}</div>
-                    <div className="text-[10px] text-app-muted">{t.pageCount} págs · Continuar →</div>
-                  </div>
+                  <FileText className="w-5 h-5 text-app-accent shrink-0" strokeWidth={1.75} />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium truncate">{t.name}</span>
+                    <span className="block text-xs text-app-muted">{pages(t.pageCount)}</span>
+                  </span>
                 </button>
               ))}
             </div>
           </section>
         )}
 
-        {/* iLovePDF-Style Category Filter Pills */}
-        <section className="space-y-3.5">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`px-4 py-2 rounded-full text-xs font-semibold border whitespace-nowrap transition-all ${
-                  selectedCategory === cat.id
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-app-panel text-app-sec border-app-border hover:bg-app-hover hover:text-app-text'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
+        {recentDocs.length > 0 && !activeSeoRoute && (
+          <section className="pb-10">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <h2 className="text-xl font-semibold tracking-tight">Recientes</h2>
+              <label className="flex items-center gap-2 max-md:min-h-[44px] text-sm text-app-sec cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={keepLockedRecents}
+                  onChange={(e) => onChangeKeepLockedRecents(e.target.checked)}
+                  className="w-4 h-4 accent-app-accent"
+                />
+                Incluir archivos con contraseña
+              </label>
+            </div>
+            <ul className="flex gap-4 overflow-x-auto pb-2">
+              {recentDocs.map((doc) => (
+                <li key={doc.name} className="relative w-36 shrink-0">
+                  <button type="button" onClick={() => onOpenRecentDoc(doc)} className="w-full text-left rounded-xl">
+                    <RecentThumb doc={doc} />
+                    <span className="block mt-2 text-sm font-medium truncate" title={doc.name}>
+                      {doc.name}
+                    </span>
+                    <span className="block text-xs text-app-muted truncate">
+                      {pages(doc.pageCount)} · {formatSize(doc.byteLength)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveRecentDoc(doc.name)}
+                    aria-label={`Quitar ${doc.name} de recientes`}
+                    title="Quitar de recientes"
+                    className="btn-icon absolute top-1.5 right-1.5 !w-8 !h-8 max-md:!w-11 max-md:!h-11 !rounded-full floating"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section aria-label="Herramientas" className="pb-12">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 py-1">
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  aria-pressed={selectedCategory === cat.id}
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`h-9 max-md:h-11 px-3.5 rounded-full text-sm whitespace-nowrap transition-colors ${
+                    selectedCategory === cat.id
+                      ? 'bg-app-text text-app-canvas font-medium'
+                      : 'text-app-sec hover:bg-app-hover hover:text-app-text'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative md:w-72 shrink-0">
+              <Search className="w-4 h-4 text-app-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Buscar herramienta"
+                placeholder="Buscar herramienta"
+                className="field !bg-app-panel !pl-9 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Borrar búsqueda"
+                  className="btn-icon absolute right-0.5 top-1/2 -translate-y-1/2"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Main Task Cards Grid */}
           {filteredTools.length === 0 ? (
-            <div className="rounded-2xl bg-app-panel border border-app-border p-8 text-center space-y-2">
-              <div className="text-sm font-bold text-app-text">No encontramos esa herramienta</div>
-              <p className="text-xs text-app-sec">
-                Prueba con otra palabra como <strong>unir</strong>, <strong>editar</strong>,{' '}
-                <strong>word</strong>, <strong>firmar</strong> o <strong>ocr</strong>.
-              </p>
+            <div className="rounded-xl bg-app-panel border border-app-border p-10 text-center">
+              <p className="text-base font-medium">No hay ninguna herramienta con ese nombre</p>
+              <p className="mt-1 text-sm text-app-sec">Prueba con «unir», «word» o «firmar».</p>
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedCategory('all');
                 }}
-                className="mt-2 px-4 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+                className="btn btn-secondary mt-4"
               >
-                Ver todas las herramientas
+                Ver todas
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
               {filteredTools.map((card) => (
                 <button
                   key={card.id}
                   type="button"
                   onClick={() => card.run(shouldForcePick)}
-                  className="group relative text-left p-4 sm:p-5 rounded-2xl bg-app-panel hover:bg-app-hover border border-app-border hover:border-indigo-500/40 shadow-2xs hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all flex flex-col gap-3"
+                  className="flex flex-col items-start text-left p-4 sm:p-5 rounded-xl bg-app-panel border border-app-border hover:border-app-borderstrong hover:shadow-md transition-[border-color,box-shadow] duration-200"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div
-                      className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${card.iconBoxClass}`}
-                    >
-                      {card.icon}
-                    </div>
-                    {card.badge && (
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${card.badgeColor}`}
-                      >
-                        {card.badge}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="text-sm font-bold text-app-text group-hover:text-indigo-600 transition-colors leading-snug">
-                      {card.title}
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-app-sec leading-relaxed line-clamp-2">
-                      {card.desc}
-                    </p>
-                  </div>
+                  <card.Icon className="w-6 h-6 text-app-accent" strokeWidth={1.75} />
+                  <span className="block mt-3.5 text-base font-medium leading-snug">{card.title}</span>
+                  <span className="block mt-1 text-sm text-app-sec leading-snug">{card.desc}</span>
                 </button>
               ))}
             </div>
           )}
         </section>
 
-        {/* Bottom Section: Recent Documents + Quick Templates */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
-          {/* Quick Templates */}
-          <div className="rounded-2xl bg-app-panel border border-app-border p-4 sm:p-5 space-y-3 shadow-2xs">
-            <h2 className="text-xs sm:text-sm font-bold text-app-text flex items-center gap-2">
-              <FilePlus2 className="w-4 h-4 text-indigo-600" />
-              <span>Crear PDF nuevo desde cero</span>
-            </h2>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+        <section className="pb-12">
+          <h2 className="mb-3 text-xl font-semibold tracking-tight">Empezar desde cero</h2>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {TEMPLATES.map((t) => (
               <button
+                key={t.id}
                 type="button"
-                onClick={() => onCreateTemplate('blank')}
-                className="p-3 rounded-xl bg-app-card hover:bg-app-hover border border-app-border text-left transition-colors"
+                onClick={() => onCreateTemplate(t.id)}
+                className="flex items-center gap-3 p-4 text-left rounded-xl bg-app-panel border border-app-border hover:border-app-borderstrong transition-colors"
               >
-                <div className="font-semibold text-app-text">PDF en Blanco</div>
-                <div className="text-[11px] text-app-muted mt-0.5">Hoja A4 lista para escribir</div>
+                <Plus className="w-5 h-5 text-app-accent shrink-0" strokeWidth={1.75} />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">{t.title}</span>
+                  <span className="block text-xs text-app-muted">{t.desc}</span>
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => onCreateTemplate('invoice')}
-                className="p-3 rounded-xl bg-app-card hover:bg-app-hover border border-app-border text-left transition-colors"
-              >
-                <div className="font-semibold text-app-text">Factura Comercial</div>
-                <div className="text-[11px] text-app-muted mt-0.5">Plantilla con tabla de IVA</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateTemplate('nda')}
-                className="p-3 rounded-xl bg-app-card hover:bg-app-hover border border-app-border text-left transition-colors"
-              >
-                <div className="font-semibold text-app-text">Contrato NDA</div>
-                <div className="text-[11px] text-app-muted mt-0.5">Acuerdo confidencialidad</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateTemplate('grid')}
-                className="p-3 rounded-xl bg-app-card hover:bg-app-hover border border-app-border text-left transition-colors"
-              >
-                <div className="font-semibold text-app-text">Hoja Técnica</div>
-                <div className="text-[11px] text-app-muted mt-0.5">Cuadrícula A4 ingeniería</div>
-              </button>
-            </div>
-          </div>
-
-          {/* Recent Documents */}
-          <div className="rounded-2xl bg-app-panel border border-app-border p-4 sm:p-5 space-y-3 shadow-2xs">
-            <h2 className="text-xs sm:text-sm font-bold text-app-text flex items-center gap-2">
-              <Clock className="w-4 h-4 text-teal-600" />
-              <span>Documentos Recientes (en tu dispositivo)</span>
-            </h2>
-
-            {recentDocs.length === 0 ? (
-              <div className="rounded-xl bg-app-card border border-dashed border-app-border p-5 text-center text-xs text-app-muted">
-                Aquí aparecerán los últimos PDFs que abras para que puedas retomarlos en 1 toque.
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {recentDocs.map((doc) => (
-                  <div
-                    key={doc.name}
-                    onClick={() => onOpenRecentDoc(doc)}
-                    className="group flex items-center justify-between p-2.5 rounded-xl bg-app-card hover:bg-app-hover border border-app-border transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <FileText className="w-4 h-4 text-teal-600 shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-app-text truncate">{doc.name}</div>
-                        <div className="text-[11px] text-app-muted">
-                          {doc.pageCount} págs · {Math.max(1, Math.round(doc.byteLength / 1024))} KB ·{' '}
-                          {doc.lastOpenedAt}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveRecentDoc(doc.name);
-                      }}
-                      className="p-1.5 rounded-lg text-app-muted hover:text-rose-600 hover:bg-rose-500/10"
-                      title="Quitar de recientes"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            ))}
           </div>
         </section>
 
-        {/* Clean SEO FAQ & Direct Tool Links Footer */}
-        <section className="rounded-2xl bg-app-panel border border-app-border p-4 sm:p-6 space-y-5 shadow-2xs">
-          <div className="space-y-2">
-            <h2 className="text-sm font-bold text-app-text flex items-center gap-2">
-              <HelpCircle className="w-4 h-4 text-indigo-600" />
-              <span>Preguntas Frecuentes sobre WICER PDF</span>
-            </h2>
-            <div className="divide-y divide-app-border rounded-xl border border-app-border bg-app-card overflow-hidden">
-              {[
-                {
-                  q: '¿Es gratis editar PDFs en WICER PDF?',
-                  a: 'Sí. WICER PDF es 100% gratuito, sin registro, sin marcas de agua y sin límite de archivos o tamaño.',
-                },
-                {
-                  q: '¿Mis documentos se suben a algún servidor o nube?',
-                  a: 'Nunca. Todo el procesamiento —editar texto, unir, dividir, convertir a Word o Excel, OCR, firmar y cifrar con contraseña— ocurre localmente dentro de tu propio navegador.',
-                },
-                {
-                  q: '¿Cómo edito una factura o PDF escaneado sin dañar el diseño?',
-                  a: 'Usa "Corregir Zona" (sin OCR) para tapar y reescribir solo el dato que quieres cambiar respetando el color de fondo original, o usa "OCR Escaneados" con 3 niveles de precisión.',
-                },
-                {
-                  q: '¿Puedo usar WICER PDF desde el teléfono o sin internet?',
-                  a: 'Sí. Está adaptado a pantallas de teléfono y puedes instalarlo como app (PWA) en Windows, Android o iPhone para trabajar incluso sin conexión.',
-                },
-              ].map((item) => (
-                <details key={item.q} className="group">
-                  <summary className="flex items-center justify-between gap-3 px-4 py-3 text-xs sm:text-sm font-semibold text-app-text cursor-pointer list-none hover:bg-app-hover transition-colors">
-                    <span>{item.q}</span>
-                    <ChevronDown className="w-4 h-4 text-app-muted shrink-0 transition-transform group-open:rotate-180" />
-                  </summary>
-                  <div className="px-4 pb-3.5 text-xs text-app-sec leading-relaxed">{item.a}</div>
-                </details>
-              ))}
-            </div>
-          </div>
-
-          {/* Crawlable Direct Links to Dedicated Tool Pages */}
-          <div className="pt-2 border-t border-app-border space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-app-muted">
-              Accesos directos a herramientas PDF
-            </div>
-            <nav aria-label="Herramientas PDF" className="flex flex-wrap gap-2">
-              {SEO_TOOL_ROUTES.map((r) => (
-                <a
-                  key={r.path}
-                  href={r.path}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigateSeoPath(r.path);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`px-3 py-1 rounded-full text-xs border transition-colors ${
-                    activeSeoRoute?.path === r.path
-                      ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
-                      : 'bg-app-card text-app-sec border-app-border hover:bg-app-hover hover:text-app-text'
-                  }`}
-                >
-                  {r.shortLabel}
-                </a>
-              ))}
-            </nav>
+        <section className="pb-10">
+          <h2 className="mb-3 text-xl font-semibold tracking-tight">Preguntas frecuentes</h2>
+          <div className="divide-y divide-app-border rounded-xl border border-app-border bg-app-panel overflow-hidden">
+            {FAQ.map((item) => (
+              <details key={item.q} className="group">
+                <summary className="flex items-center justify-between gap-3 px-5 py-4 text-base font-medium cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-app-hover transition-colors">
+                  <span>{item.q}</span>
+                  <ChevronDown className="w-4 h-4 text-app-muted shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="px-5 pb-5 max-w-3xl text-sm text-app-sec leading-relaxed">{item.a}</p>
+              </details>
+            ))}
           </div>
         </section>
-      </div>
+
+        <nav aria-label="Herramientas PDF" className="pt-6 border-t border-app-border flex flex-wrap gap-x-5 gap-y-1">
+          {SEO_TOOL_ROUTES.map((r) => (
+            <a
+              key={r.path}
+              href={r.path}
+              aria-current={activeSeoRoute?.path === r.path ? 'page' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSeoPath(r.path);
+                e.currentTarget.closest('.overflow-y-auto')?.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`inline-flex items-center min-h-8 max-md:min-h-11 text-sm hover:underline ${
+                activeSeoRoute?.path === r.path ? 'text-app-text font-medium' : 'text-app-sec hover:text-app-text'
+              }`}
+            >
+              {r.shortLabel}
+            </a>
+          ))}
+        </nav>
+      </main>
     </div>
+  );
+};
+
+const pages = (n: number) => `${n} ${n === 1 ? 'página' : 'páginas'}`;
+const formatSize = (b: number) =>
+  b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+
+/** Miniaturas ya dibujadas, por contenido, para no repetirlas al volver a la portada. */
+const thumbCache = new WeakMap<Uint8Array, string>();
+
+const RecentThumb: React.FC<{ doc: RecentDocEntry }> = ({ doc }) => {
+  const [src, setSrc] = useState(() => thumbCache.get(doc.pdfBytes) ?? '');
+  // Los que siguen cifrados no enseñan nada de su contenido
+  const locked = useMemo(() => isWicerAes256Vault(doc.pdfBytes) || looksEncrypted(doc.pdfBytes), [doc.pdfBytes]);
+
+  useEffect(() => {
+    if (locked || thumbCache.has(doc.pdfBytes)) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const proxy = await loadPdfProxy(doc.pdfBytes);
+        const url = await renderPdfPageToDataUrl(proxy, 0, 0.45, 'image/jpeg');
+        void proxy.loadingTask.destroy();
+        thumbCache.set(doc.pdfBytes, url);
+        if (!cancelled) setSrc(url);
+      } catch {
+        // Sin miniatura: queda el icono
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [doc.pdfBytes, locked]);
+
+  return (
+    <span className="flex items-center justify-center w-full h-44 rounded-xl overflow-hidden border border-app-border bg-app-panel">
+      {src ? (
+        <img src={src} alt="" className="w-full h-full object-cover object-top" />
+      ) : locked ? (
+        <Lock className="w-7 h-7 text-app-muted" strokeWidth={1.5} />
+      ) : (
+        <FileText className="w-7 h-7 text-app-muted" strokeWidth={1.5} />
+      )}
+    </span>
   );
 };
