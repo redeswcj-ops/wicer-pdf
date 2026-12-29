@@ -23,6 +23,10 @@ npm run build   # versión final, en dist/
 
 Cada `git push origin main` publica en Vercel (<https://pdf.wicer.app>).
 
+## Visitas
+
+`public/visits.js` cuenta las visitas con Cloudflare Web Analytics, sin cookies y sin acceso a los documentos. Es la única petición externa al abrir la app. No cuenta la copia local, las direcciones de prueba, los enlaces a salas (`?room=`) ni los dispositivos marcados al abrir <https://wicer.app/?no-contarme> (para quitar la marca: <https://wicer.app/?contarme>).
+
 ---
 
 ## Matriz de Capacidades Implementadas
