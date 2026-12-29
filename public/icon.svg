@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="wicerBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#312e81"/>
-      <stop offset="50%" stop-color="#4f46e5"/>
-      <stop offset="100%" stop-color="#7c3aed"/>
+    <linearGradient id="fondo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4a50"/>
+      <stop offset="1" stop-color="#1c1c1e"/>
+    </linearGradient>
+    <linearGradient id="pliegue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8452c"/>
+      <stop offset="1" stop-color="#ff9a6b"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#wicerBg)"/>
-  <path d="M136 84h164l88 88v244a24 24 0 0 1-24 24H136a24 24 0 0 1-24-24V108a24 24 0 0 1 24-24z" fill="#ffffff" fill-opacity="0.97"/>
-  <path d="M300 84v88h88z" fill="#c7d2fe"/>
-  <!-- Stylized Bold 'W' Emblem for WICER PDF -->
-  <path d="M162 216l26 112 34-78 34 78 26-112" fill="none" stroke="#4338ca" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="156" y="362" width="132" height="36" rx="8" fill="#dc2626"/>
-  <text x="175" y="387" fill="#ffffff" font-family="Arial, sans-serif" font-weight="900" font-size="23" letter-spacing="2">PDF</text>
-  <circle cx="372" cy="372" r="58" fill="#10b981"/>
-  <path d="M346 372l18 18 34-36" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="114" fill="url(#fondo)"/>
+  <!-- La W es una tira de papel plegada: delante en blanco, detrás en coral -->
+  <g>
+    <path d="M144 374h80l72-198h-80zM288 374h80l78-236h-80z" fill="url(#pliegue)"/>
+    <path d="M66 138h80l78 236h-80zM216 176h80l72 198h-80z" fill="#fff"/>
+  </g>
 </svg>

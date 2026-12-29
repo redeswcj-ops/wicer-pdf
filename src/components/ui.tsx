@@ -29,14 +29,27 @@ export const ThemeSwitch: React.FC<{ value: UiTheme; onChange: (t: UiTheme) => v
   </div>
 );
 
-export const Logo: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
-  <span
-    aria-hidden
-    className={`${className} shrink-0 rounded-lg bg-app-accent text-white text-sm font-semibold inline-flex items-center justify-center`}
-  >
-    W
-  </span>
-);
+/** El mismo dibujo que public/icon.svg. */
+export const Logo: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => {
+  const id = useId();
+  return (
+    <svg aria-hidden viewBox="0 0 512 512" className={`${className} shrink-0`}>
+      <defs>
+        <linearGradient id={`${id}fondo`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#4a4a50" />
+          <stop offset="1" stopColor="#1c1c1e" />
+        </linearGradient>
+        <linearGradient id={`${id}pliegue`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#e8452c" />
+          <stop offset="1" stopColor="#ff9a6b" />
+        </linearGradient>
+      </defs>
+      <rect width="512" height="512" rx="114" fill={`url(#${id}fondo)`} />
+      <path d="M144 374h80l72-198h-80zM288 374h80l78-236h-80z" fill={`url(#${id}pliegue)`} />
+      <path d="M66 138h80l78 236h-80zM216 176h80l72 198h-80z" fill="#fff" />
+    </svg>
+  );
+};
 
 interface MenuButtonProps {
   label: string;
