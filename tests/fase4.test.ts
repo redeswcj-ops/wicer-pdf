@@ -311,10 +311,37 @@ describe('páginas propias', () => {
     expect(titles.size).toBe(12);
   });
 
-  it('la app no pide nada a otros servidores', () => {
+  it('la app no pide nada a otros servidores, salvo el contador de visitas', () => {
     expect(index).not.toMatch(/(src|href)="https?:\/\/(?!pdf\.wicer\.app)/);
     const csp = JSON.stringify(JSON.parse(readFileSync('vercel.json', 'utf8')));
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("'unsafe-eval'");
+    expect([...new Set(csp.match(/(https|wss):\/\/[^\s;"]+/g))]).toEqual([
+      'https://static.cloudflareinsights.com/beacon.min.js',
+      'https://0.peerjs.com',
+      'wss://0.peerjs.com',
+      'https://cloudflareinsights.com',
+    ]);
+  });
+
+  it('el contador solo carga en la web publicada, sin la marca propia ni códigos de sala', () => {
+    const counts = (url: string, cookie = '') => {
+      const added: unknown[] = [];
+      const { hostname, search } = new URL(url);
+      const document = {
+        cookie,
+        createElement: () => ({ setAttribute: () => {} }),
+        head: { appendChild: (el: unknown) => added.push(el) },
+      };
+      new Function('location', 'document', readFileSync('public/visits.js', 'utf8'))({ hostname, search }, document);
+      return added.length === 1;
+    };
+    expect(index).toContain('<script src="/visits.js" defer></script>');
+    expect(counts('https://pdf.wicer.app/')).toBe(true);
+    expect(counts('https://pdf.wicer.app/unir-pdf?utm_source=x', 'a=1; no_contar=0')).toBe(true);
+    expect(counts('https://pdf.wicer.app/', 'a=1; no_contar=1')).toBe(false);
+    expect(counts('https://pdf.wicer.app/?room=ABC')).toBe(false);
+    expect(counts('http://localhost:4173/')).toBe(false);
+    expect(counts('https://wicer-pdf-prueba.vercel.app/')).toBe(false);
   });
 });
